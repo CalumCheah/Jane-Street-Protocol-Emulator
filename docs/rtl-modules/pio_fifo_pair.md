@@ -1,0 +1,49 @@
+---
+module: pio_fifo_pair
+file: src/pio_fifo_pair.sv
+parent: pio_unit
+instance: u_fifo
+connects_to: [pio_sm, register_map (via pio_unit)]
+build_step: 5.5
+tags: [fifo, tx, rx, join, synchronous fifo, level]
+---
+# pio_fifo_pair
+
+TX (host to SM) and RX (SM to host) FIFOs sharing one pool of 2 x FIFO_DEPTH 32-bit entries, so joining gives one direction the whole pool. Both sides are in the `clk` domain (synchronous FIFO). Join setting is latched on RESTART; both FIFOs are flushed when it changes.
+
+## Parameters
+
+| Name | Default | Meaning |
+| --- | --- | --- |
+| `FIFO_DEPTH` | 4 | Entries per direction when not joined (growth: 16, levels then need 5+ bits) |
+
+## Ports
+
+| Port | Dir | Width | Peer | Description |
+| --- | --- | --- | --- | --- |
+| `join_tx` | in | 1 | cfg.shift.fjoin_tx | TX takes the whole pool; RX depth 0 |
+| `join_rx` | in | 1 | cfg.shift.fjoin_rx | RX takes the whole pool; TX depth 0 |
+| `restart_pulse` | in | 1 | pio_unit.restart_pulse | Latch join setting |
+| `clear_tx` | in | 1 (pulse) | pio_unit.fifo_clear_tx | Empty TX |
+| `clear_rx` | in | 1 (pulse) | pio_unit.fifo_clear_rx | Empty RX |
+| `host_push` | in | 1 | pio_unit.txf_push | TX write |
+| `host_wdata` | in | 32 | pio_unit.txf_wdata | TX word |
+| `tx_full` | out | 1 | pio_unit.txf_full | TX cannot accept |
+| `host_pop` | in | 1 | pio_unit.rxf_pop | RX read committed |
+| `rx_head` | out | 32 | pio_unit.rxf_rdata | RX head word |
+| `rx_empty` | out | 1 | pio_unit.rxf_empty | RX empty |
+| `sm_pop` | in | 1 | pio_sm.tx_pop | TX read |
+| `tx_head` | out | 32 | pio_sm.tx_head | TX head word |
+| `tx_empty` | out | 1 | pio_sm.tx_empty | TX empty |
+| `sm_push` | in | 1 | pio_sm.rx_push | RX write |
+| `sm_wdata` | in | 32 | pio_sm.rx_wdata | RX word |
+| `rx_full` | out | 1 | pio_sm.rx_full | RX cannot accept |
+| `tx_level` | out | 4 | pio_sm, pio_unit.tx_level | TX entries 0 to 8 |
+| `rx_level` | out | 4 | pio_sm, pio_unit.rx_level | RX entries 0 to 8 |
+
+## FIFO rules (from the old plan)
+
+- A word moves on an edge where valid and ready are both high, judged on the count at the start of the cycle.
+- Full with push and pop together: the pop succeeds, the push does not.
+- Empty with push and pop together: the push succeeds, the pop does not. No pass-through.
+- Otherwise push and pop in the same cycle both succeed.

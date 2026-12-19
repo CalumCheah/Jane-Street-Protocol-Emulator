@@ -1,0 +1,24 @@
+---
+module: sync_2ff
+file: src/sync_2ff.v
+parent: [host_spi (x3), gpio_fabric (x8)]
+build_step: 6
+tags: [synchronizer, metastability, cdc, input, bypass]
+---
+# sync_2ff
+
+Two-flop synchronizer for one asynchronous input bit. Both stages are outputs so `gpio_fabric` can bypass the second stage per pin (SYNC_BYPASS).
+
+## Ports
+
+| Port | Dir | Width | Peer | Description |
+| --- | --- | --- | --- | --- |
+| `d` | in | 1 | pad or host pin | Asynchronous input |
+| `q1` | out | 1 | gpio_fabric (bypass path) | First stage |
+| `q2` | out | 1 | host_spi, gpio_fabric | Second stage, the default synchronized output |
+
+## Notes
+
+- Flops reset to 0, marked `(* keep *)`, kept adjacent; no logic between stages.
+- Reset exception: both flops use `rst_n` as an asynchronous clear. A synchronous reset would put a gate in front of stage 2's D input and cut into the time stage 1 has to settle. `rst_n` comes from `reset_sync`, so its release is already synchronous.
+- Latency: an edge at the pad is seen on `q2` after 2 to 3 edges, on `q1` after 1 to 2.
