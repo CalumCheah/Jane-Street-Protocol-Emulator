@@ -23,14 +23,14 @@ Four stored configuration profiles, written field by field by the host, plus the
 | --- | --- | --- | --- | --- |
 | `we` | in | 1 | register_map.prof_we | Field write |
 | `wsel` | in | 2 | register_map.prof_wsel | Profile number |
-| `waddr` | in | 4 | register_map.prof_waddr | Register address 2 to 9 (see register_map.md) |
+| `waddr` | in | 4 | register_map.prof_waddr | Register address 2 to B (see register_map.md) |
 | `wdata` | in | 16 | register_map.prof_wdata | Data |
 | `rsel` | in | 2 | register_map.prof_rsel | Readback profile |
 | `raddr` | in | 4 | register_map.prof_raddr | Readback address |
 | `rdata` | out | 16 | register_map.prof_rdata | Readback data, combinational |
 | `active_sel` | in | 2 | register_map.active_prof | Active profile |
 | `act_cfg` | out | profile_t | pio_unit.cfg, register_map.act_cfg | Active profile contents |
-| `slot_of` | out | 8 | register_map.prof_slot | SLOT of profile i at [2i+1:2i] |
+| `pages_of` | out | 64 | register_map.prof_pages | PAGES of profile i at [16i+15:16i] |
 
 ## Notes
 

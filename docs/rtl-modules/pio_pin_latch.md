@@ -9,7 +9,7 @@ tags: [pins, out latch, dir latch, park, pin_en, side-set precedence]
 ---
 # pio_pin_latch
 
-OUT[7:0] and DIR[7:0] latches. Drops writes outside PIN_EN, lets side-set win over OUT/SET/MOV on the same pin and the same latch (confirm against the RP2040 datasheet), and loads park levels on restart. Next values go to the fabric combinationally so pads change on the commit edge.
+OUT[7:0] and DIR[7:0] latches. Drops writes outside PIN_EN, lets side-set win over OUT/SET/MOV on the same pin and the same latch (confirm against the RP2350 datasheet, PIO chapter), and loads park levels on restart. Next values go to the fabric combinationally so pads change on the commit edge.
 
 ## Ports
 

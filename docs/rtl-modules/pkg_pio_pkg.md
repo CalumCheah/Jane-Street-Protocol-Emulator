@@ -14,8 +14,11 @@ Shared constants, types and helper functions. Struct fields are listed MSB first
 | Name | Value | Meaning |
 | --- | --- | --- |
 | `N_PINS` | 8 | Protocol pins (uio) |
-| `N_SLOTS` | 4 | IMEM slots (growth: 8) |
-| `SLOT_WORDS` | 32 | Words per slot |
+| `INSTR_W` | 32 | Instruction word: XT [31:16] + PIO core [15:0] |
+| `IMEM_WORDS` | 512 | SRAM words; PC is 9 bits (fallbacks: 256 SRAM, 128 flops) |
+| `PC_W` | 9 | log2(IMEM_WORDS) |
+| `N_PAGES` | 16 | 32-word pages (loader convention, PAGES masks, LOADED bits) |
+| `PAGE_WORDS` | 32 | Words per page |
 | `N_PROFILES` | 4 | Profile banks |
 | `FIFO_DEPTH` | 4 | Per direction (growth: 16) |
 | `CHIP_ID` | 16'h5045 | ID register |
@@ -26,13 +29,13 @@ Shared constants, types and helper functions. Struct fields are listed MSB first
 
 `SM_STOPPED`=2'd0, `SM_RUNNING`=2'd1, `SM_FAULTED`=2'd3 (2'd2 unused).
 
-### execctrl_t (22 bits)
+### execctrl_t (44 bits)
 
 | Field | Width | Reset |
 | --- | --- | --- |
-| slot | 2 | 0 |
-| wrap_bottom | 5 | 0 |
-| wrap_top | 5 | 31 |
+| pages | 16 | 16'h0001 (pages the program uses) |
+| wrap_bottom | 9 | 0 |
+| wrap_top | 9 | 511 |
 | jmp_pin | 3 | 0 |
 | side_en | 1 | 0 |
 | side_pindir | 1 | 0 |
@@ -53,33 +56,34 @@ Shared constants, types and helper functions. Struct fields are listed MSB first
 | fjoin_rx | 1 | 0 |
 | host16 | 1 | 0 |
 
-### pinctrl_t (22 bits)
+### pinctrl_t (23 bits)
 
 | Field | Width | Reset |
 | --- | --- | --- |
 | out_base | 3 | 0 |
 | out_count | 4 | 0 (0 to 8) |
 | set_base | 3 | 0 |
-| set_count | 3 | 0 (0 to 5) |
+| set_count | 4 | 0 (0 to 8) |
 | sideset_base | 3 | 0 |
 | sideset_count | 3 | 0 (0 to 5, includes enable bit) |
 | in_base | 3 | 0 |
 
-### profile_t (90 bits)
+### profile_t (117 bits)
 
 | Field | Type / width | Reset |
 | --- | --- | --- |
-| entry_pc | 5 | 0 |
+| entry_pc | 9 | 0 |
 | clkdiv_int | 16 | 1 (0 means 65,536) |
 | clkdiv_frac | 8 | 0 |
 | exec | execctrl_t | see above |
 | shift | shiftctrl_t | see above |
 | pins | pinctrl_t | see above |
 
-### fi_cfg_t (57 bits)
+### fi_cfg_t (58 bits)
 
 | Field | Width | Meaning |
 | --- | --- | --- |
+| trig_src | 1 | 0 pin edges, 1 EXT FITRIG events |
 | target | 3 | Pin to disturb |
 | trigger | 3 | Pin whose edges are counted |
 | edge_rising | 1 | 1 rising, 0 falling |
@@ -94,12 +98,13 @@ Shared constants, types and helper functions. Struct fields are listed MSB first
 | --- | --- | --- |
 | op | 3 | Opcode |
 | reserved | 1 | Reserved encoding; SM faults |
-| delay | 5 | Delay cycles left after side-set bits |
+| delay | 9 | {DLYHI, delay bits left after side-set} |
 | ss_valid | 1 | Side-set applies to this instruction |
 | ss_data | 5 | Side-set value, right-aligned, enable bit removed |
 | ss_width | 3 | Side-set data bits |
 | jmp_cond | 3 | JMP condition |
-| jmp_addr | 5 | JMP target |
+| jmp_pg | 4 | JMP page offset (XT PG) |
+| jmp_addr | 5 | JMP address within the target page |
 | wait_pol | 1 | WAIT polarity |
 | wait_src | 2 | WAIT source |
 | wait_idx | 5 | WAIT index |
@@ -110,7 +115,10 @@ Shared constants, types and helper functions. Struct fields are listed MSB first
 | block | 1 | Blocking PUSH/PULL |
 | mov_op | 2 | MOV operation |
 | mov_src | 3 | MOV source |
-| set_data | 5 | SET literal |
+| set_data | 13 | SET literal {OPX, data} |
+| ext_sub | 3 | EXT sub-op |
+| crc_bsrc | 2 | CRC bit source |
+| crc_dir | 1 | CRC direction: 0 reflected, 1 normal |
 
 ## Functions
 

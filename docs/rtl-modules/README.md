@@ -7,7 +7,7 @@ status: draft interfaces, no RTL implemented yet
 
 One file per RTL module. Each file gives the module's job, parameters and every port, with the peer that drives or consumes it. Use these as the interface contract when writing or reviewing RTL: port names and widths here should match the code. If the code has to change an interface, change the file for **both** ends of the connection in the same commit.
 
-Source of truth for behavior: `docs/pio-engine-build-instructions.md` (build steps and rationale), the ISA and Microarchitecture doc, and the Brief. These files only fix names, widths and directions.
+Source of truth for behavior: `docs/isa.md` (instruction set and instruction memory, v4) and `docs/pio-engine-build-instructions.md` (build steps and rationale). The Dec 16 Brief and ISA and Microarchitecture PDFs are superseded history (16-bit flop design); where they disagree with these files, these files win. These files only fix names, widths and directions.
 
 ## Conventions (apply to every file)
 
@@ -38,7 +38,7 @@ Source of truth for behavior: `docs/pio-engine-build-instructions.md` (build ste
 | host_spi.md | host_spi | src/host_spi.sv | top | 7 |
 | register_map.md | register_map | src/register_map.sv | top | 7 |
 | profile_regs.md | profile_regs | src/profile_regs.sv | top | 6 |
-| pio_imem.md | pio_imem | src/pio_imem.sv | top | 5.2 |
+| pio_imem.md | pio_imem | src/pio_imem.sv | top | 4, 5.2 |
 | pio_unit.md | pio_unit | src/pio_unit.sv | top | 5 |
 | pio_clkdiv.md | pio_clkdiv | src/pio_clkdiv.sv | pio_unit | 5.1 |
 | pio_sm.md | pio_sm | src/pio_sm.sv | pio_unit | 5.3 to 5.7 |
@@ -56,7 +56,7 @@ tt_um_pio_engine
 ├── host_spi           u_spi    (3 x sync_2ff: SCK, MOSI, CS_n)
 ├── register_map       u_regs
 ├── profile_regs       u_prof
-├── pio_imem           u_imem
+├── pio_imem           u_imem   (RM_IHPSG13_1P_512x32 macro u_sram, or flops)
 ├── pio_unit           u_sm0
 │   ├── pio_clkdiv     u_div
 │   ├── pio_sm         u_core
@@ -71,7 +71,8 @@ tt_um_pio_engine
 
 - Host INSTR while stopped runs once on the next system cycle, ignoring the divider; if it would stall it has no effect.
 - CTRL.ENABLE without RESTART resumes at the current PC.
-- EXECCTRL and PINCTRL are 22 bits each, so profile banks use two extra addresses (08 PINCTRL2, 09 EXECCTRL2). See register_map.md.
-- IMEM_DATA is write-only (one read port).
+- Profile fields exceed one 16-bit register, so profile banks use extra addresses (08 PINCTRL2, 09 EXECCTRL2, 0A WRAP_TOP, 0B PAGES). See register_map.md.
+- IMEM_DATA and INSTR take two 16-bit transfers per 32-bit word ([31:16] first). A partial pair is dropped and sets HOST_ERR cause 1.
+- IMEM_DATA is readable while the SM is stopped (single-port SRAM shared with the host); all IMEM access is refused while RUNNING.
 - Pads return to park one cycle after STOP or fault (fabric uses registered `running`).
 - A reserved word applies no side-set; PUSH or PULL with bits [4:0] non-zero is reserved.

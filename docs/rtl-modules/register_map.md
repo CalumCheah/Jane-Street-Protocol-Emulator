@@ -41,19 +41,22 @@ Decodes every host request and applies every refusal rule. Owns CTRL, the active
 | `prof_rsel` | out | 2 | profile_regs.rsel | Readback profile |
 | `prof_raddr` | out | 4 | profile_regs.raddr | Readback address |
 | `prof_rdata` | in | 16 | profile_regs.rdata | Readback data |
-| `prof_slot` | in | 8 | profile_regs.slot_of | SLOT of each profile, 2 bits each |
+| `prof_pages` | in | 64 | profile_regs.pages_of | PAGES of each profile, 16 bits each |
 | `active_prof` | out | 2 | profile_regs.active_sel | Loads from CTRL.PROFILE on RESTART |
-| `act_cfg` | in | profile_t | profile_regs.act_cfg | Active profile (HOST16, shift dirs, SLOT) |
+| `act_cfg` | in | profile_t | profile_regs.act_cfg | Active profile (HOST16, shift dirs, PAGES) |
 
 ### Instruction memory
 
 | Port | Dir | Width | Peer | Description |
 | --- | --- | --- | --- | --- |
-| `imem_we` | out | 1 | pio_imem.wr_en | IMEM_DATA write |
-| `imem_waddr` | out | 7 | pio_imem.wr_addr | IMEM_ADDR (auto-increments after each write) |
-| `imem_wdata` | out | 16 | pio_imem.wr_data | Word |
-| `imem_load_abort` | out | 1 (pulse) | pio_imem.load_abort | IMEM_ADDR written |
-| `imem_loaded` | in | 4 | pio_imem.loaded | LOADED per slot |
+| `imem_host_own` | out | 1 | pio_imem.host_own | SM not RUNNING: host owns the single SRAM port |
+| `imem_we` | out | 1 | pio_imem.host_we | IMEM_DATA write (second half-word) |
+| `imem_re` | out | 1 | pio_imem.host_re | IMEM_DATA read |
+| `imem_addr` | out | 9 | pio_imem.host_addr | IMEM_ADDR (auto-increments after each word) |
+| `imem_wdata` | out | 32 | pio_imem.host_wdata | Word: [31:16] from the first write, [15:0] from the second |
+| `imem_rdata` | in | 32 | pio_imem.host_rdata | Read word, one cycle after `imem_re` |
+| `imem_load_abort` | out | 1 (pulse) | pio_imem.load_abort | IMEM_ADDR written, or an IMEM_DATA read committed |
+| `imem_loaded` | in | 16 | pio_imem.loaded | LOADED per page |
 
 ### State machine
 
@@ -63,11 +66,11 @@ Decodes every host request and applies every refusal rule. Owns CTRL, the active
 | `sm_restart_pulse` | out | 1 | pio_unit.restart_pulse | CTRL.RESTART |
 | `sm_clear_fault_pulse` | out | 1 | pio_unit.clear_fault_pulse | CLEAR[0] |
 | `sm_exec_pulse` | out | 1 | pio_unit.exec_pulse | INSTR write (stopped only) |
-| `sm_exec_instr` | out | 16 | pio_unit.exec_instr | INSTR data |
+| `sm_exec_instr` | out | 32 | pio_unit.exec_instr | INSTR data (two writes) |
 | `sm_state` | in | 2 | pio_unit.state | sm_state_e |
 | `sm_stalled` | in | 1 | pio_unit.stalled | STATUS[2] |
 | `sm_idle` | in | 1 | pio_unit.idle | STATUS[3] |
-| `sm_pc` | in | 5 | pio_unit.pc | DEBUG_PC |
+| `sm_pc` | in | 9 | pio_unit.pc | DEBUG_PC |
 | `evt_txstall` | in | 1 (pulse) | pio_unit.evt_txstall | Set FDEBUG.TXSTALL |
 | `evt_rxstall` | in | 1 (pulse) | pio_unit.evt_rxstall | Set FDEBUG.RXSTALL |
 
@@ -110,14 +113,16 @@ Header bank [14:12], address [7:0]. Banks 5 and 6 refused (cause 2).
 
 | Addr | Name | Bits |
 | --- | --- | --- |
-| 02 | ENTRY_PC | [4:0] |
+| 02 | ENTRY_PC | [8:0] |
 | 03 | CLKDIV_INT | [15:0] |
 | 04 | CLKDIV_FRAC | [7:0] |
-| 05 | EXECCTRL | [4:0] WRAP_BOTTOM, [9:5] WRAP_TOP, [11:10] SLOT, [14:12] JMP_PIN |
+| 05 | WRAP_BOTTOM | [8:0] |
+| 0A | WRAP_TOP | [8:0] |
+| 0B | PAGES | [15:0] pages the program uses |
 | 06 | SHIFTCTRL | [0] AUTOPUSH, [1] AUTOPULL, [2] IN_SHIFTDIR, [3] OUT_SHIFTDIR, [8:4] PUSH_THRESH, [13:9] PULL_THRESH, [14] FJOIN_TX, [15] FJOIN_RX |
-| 07 | PINCTRL | [2:0] OUT_BASE, [6:3] OUT_COUNT, [9:7] SET_BASE, [12:10] SET_COUNT |
+| 07 | PINCTRL | [2:0] OUT_BASE, [6:3] OUT_COUNT, [9:7] SET_BASE, [13:10] SET_COUNT (0 to 8) |
 | 08 | PINCTRL2 (proposed) | [2:0] SIDESET_BASE, [5:3] SIDESET_COUNT, [8:6] IN_BASE |
-| 09 | EXECCTRL2 (proposed) | [0] SIDE_EN, [1] SIDE_PINDIR, [2] STATUS_SEL, [6:3] STATUS_N, [7] HOST16 |
+| 09 | EXECCTRL2 (proposed) | [0] SIDE_EN, [1] SIDE_PINDIR, [2] STATUS_SEL, [6:3] STATUS_N, [7] HOST16, [10:8] JMP_PIN |
 
 ### SM bank 4
 
@@ -126,27 +131,27 @@ Header bank [14:12], address [7:0]. Banks 5 and 6 refused (cause 2).
 | 00 | STATUS | R | [1:0] state, [2] stalled, [3] IDLE, [5:4] active profile, [11:8] TX level, [15:12] RX level |
 | 01 | CLEAR | W | [0] clear fault, [1] clear FDEBUG, [2] empty TX, [3] empty RX |
 | 02 | FDEBUG | R | [0] TXSTALL, [1] RXSTALL, [2] TXOVER, [3] RXUNDER (sticky) |
-| 09 | INSTR | W | Execute word on the next cycle; stopped only |
+| 09 | INSTR | W | Two writes: [31:16] then [15:0]; executes on the next cycle after the second; stopped only |
 | 0A | TXF | W, burst | HOST16: one write per word, placed in [31:16] if OUT_SHIFTDIR left, else [15:0]. Else two writes, high half first, pushed on the second |
 | 0B | RXF | R, burst | HOST16: [31:16] if IN_SHIFTDIR right, else [15:0]. Else two reads, high half first, popped on the second commit |
-| 0C | DEBUG_PC | R | [4:0] PC, [6:5] SLOT |
+| 0C | DEBUG_PC | R | [8:0] PC ([8:5] is the page) |
 
 ### Global bank 7
 
 | Addr | Name | Access | Bits |
 | --- | --- | --- | --- |
 | 00 | ID | R | 0x5045 |
-| 01 | INFO | R | [3:0] SM count (1), [7:4] slot count (4), [15:8] version |
+| 01 | INFO | R | [3:0] SM count (1), [7:4] log2(IMEM words) - 5 (4 = 512 words), [15:8] version (0x04 = ISA v4, see docs/isa.md) |
 | 02 | CTRL | RW | [0] ENABLE, [1] RESTART (self-clearing), [5:4] PROFILE |
 | 04 | PIN_EN | RW, stopped only | [7:0] |
 | 05 | PINCFG | RW, stopped only | [7:0] open-drain, [15:8] SYNC_BYPASS |
 | 06 | IRQ_EN | RW | [0] RX not empty, [4] TX not full, [8] fault, [9] HOST_ERR, [10] IDLE (proposed) |
 | 07 | HOST_ERR | RW | [0] error (write 1 to clear), [7:4] first cause |
-| 08 | IMEM_ADDR | RW | [6:0]; [6:5] is the slot |
-| 09 | IMEM_DATA | W, burst | Refused if the SM is running from that slot |
-| 0A | SLOT_STATUS | R | [3:0] LOADED per slot |
+| 08 | IMEM_ADDR | RW | [8:0]; [8:5] is the page |
+| 09 | IMEM_DATA | RW, burst | Two 16-bit transfers per word, [31:16] first. A write commits on the second half; a read returns both halves, ends any load in progress (`imem_load_abort`) and advances on the second commit. Refused while RUNNING (single-port SRAM) |
+| 0A | PAGE_STATUS | R | [15:0] LOADED per page |
 | 0B | PARK | RW, stopped only | [7:0] PARK_EN, [15:8] PARK_VAL |
-| 10 | FI_CFG | RW | [2:0] target, [5:3] trigger, [6] edge rising, [8:7] mode |
+| 10 | FI_CFG | RW | [2:0] target, [5:3] trigger, [6] edge rising, [8:7] mode, [9] trigger source (0 pin edges, 1 EXT FITRIG) |
 | 11 | FI_COUNT | RW | [15:0] |
 | 12 | FI_DELAY | RW | [15:0] |
 | 13 | FI_WIDTH | RW | [15:0] |
@@ -159,9 +164,9 @@ Header bank [14:12], address [7:0]. Banks 5 and 6 refused (cause 2).
 ## Refusal rules (all cause 3 unless noted)
 
 - Write to the active profile while RUNNING.
-- CTRL with ENABLE when the slot of the profile that will be active is not LOADED.
+- CTRL with ENABLE when any page in the PAGES of the profile that will be active is not LOADED.
 - PIN_EN, PINCFG or PARK write while RUNNING; PIN_EN or PINCFG write while `fi_busy`.
-- IMEM_DATA write to the slot the SM runs from, while RUNNING.
+- IMEM_DATA read or write while RUNNING.
 - INSTR write while RUNNING.
 - CLEAR[2] or CLEAR[3] while RUNNING.
 - FI_CFG/COUNT/DELAY/WIDTH write while `fi_busy`.

@@ -10,7 +10,7 @@ tags: [state machine wrapper, sm, growth, second sm]
 ---
 # pio_unit
 
-One complete state machine: divider, core, FIFOs, pin latches. No logic of its own beyond forming the fetch address `{cfg.exec.slot, pc}`. A second SM (last growth item) is a second instance plus a merge in `gpio_fabric`.
+One complete state machine: divider, core, FIFOs, pin latches. No logic of its own; it passes `pio_sm.fetch_addr` (the next PC) to the synchronous IMEM. A second SM (last growth item) is a second instance plus a merge in `gpio_fabric`.
 
 ## Parameters
 
@@ -30,9 +30,9 @@ One complete state machine: divider, core, FIFOs, pin latches. No logic of its o
 | `restart_pulse` | in | 1 | register_map.sm_restart_pulse | CTRL.RESTART |
 | `clear_fault_pulse` | in | 1 | register_map.sm_clear_fault_pulse | CLEAR[0] |
 | `exec_pulse` | in | 1 | register_map.sm_exec_pulse | Host INSTR |
-| `exec_instr` | in | 16 | register_map.sm_exec_instr | Host INSTR word |
-| `imem_addr` | out | 7 | pio_imem.rd_addr | {cfg.exec.slot, pc} |
-| `imem_data` | in | 16 | pio_imem.rd_data | Fetched word |
+| `exec_instr` | in | 32 | register_map.sm_exec_instr | Host INSTR word |
+| `imem_addr` | out | 9 | pio_imem.sm_addr | pio_sm.fetch_addr |
+| `imem_data` | in | 32 | pio_imem.sm_rdata | Fetched word |
 | `pins_in` | in | 8 | gpio_fabric.pins_in | Synchronized pins |
 | `txf_push` | in | 1 | register_map.txf_push | Host TX write |
 | `txf_wdata` | in | 32 | register_map.txf_wdata | Host TX word |
@@ -48,8 +48,9 @@ One complete state machine: divider, core, FIFOs, pin latches. No logic of its o
 | `running` | out | 1 | fault_injector.sm_running, gpio_fabric.sm_running, top.uo_out[5] | state == RUNNING (registered) |
 | `stalled` | out | 1 | register_map.sm_stalled | Last SM cycle stalled |
 | `idle` | out | 1 | register_map.sm_idle, top.uo_out[4] | Stalled on PULL/autopull with TX empty |
-| `pc` | out | 5 | register_map.sm_pc | Program counter |
+| `pc` | out | 9 | register_map.sm_pc | Program counter |
 | `evt_txstall` | out | 1 (pulse) | register_map.evt_txstall | FDEBUG event |
 | `evt_rxstall` | out | 1 (pulse) | register_map.evt_rxstall | FDEBUG event |
+| `fi_trig_pulse` | out | 1 (pulse) | fault_injector.ext_trig_pulse | EXT FITRIG event (from pio_sm) |
 | `pin_out_d` | out | 8 | gpio_fabric.out_d | Next OUT latch |
 | `pin_dir_d` | out | 8 | gpio_fabric.dir_d | Next DIR latch |

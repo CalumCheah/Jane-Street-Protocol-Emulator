@@ -9,13 +9,14 @@ tags: [fault injection, glitch, trigger, arm, delay, width, unique feature]
 ---
 # fault_injector
 
-Ported from the old plan, Section 6, with "owner" read as "the SM, if the pin is in PIN_EN". When armed it counts COUNT trigger edges (only while the SM runs), waits DELAY cycles, then raises `active` for WIDTH cycles, then stops until re-armed. It never drives a pin; `gpio_fabric` applies the mode. Arm refusals are checked in `register_map`, so `arm_pulse` is always legal here.
+Ported from the old plan, Section 6, with "owner" read as "the SM, if the pin is in PIN_EN". When armed it counts COUNT trigger events (only while the SM runs): edges on the trigger pin, or EXT FITRIG pulses when `cfg.trig_src` is 1, waits DELAY cycles, then raises `active` for WIDTH cycles, then stops until re-armed. It never drives a pin; `gpio_fabric` applies the mode. Arm refusals are checked in `register_map`, so `arm_pulse` is always legal here.
 
 ## Ports
 
 | Port | Dir | Width | Peer | Description |
 | --- | --- | --- | --- | --- |
-| `cfg` | in | fi_cfg_t | register_map.fi_cfg | Uses trigger, edge_rising, count, delay, width |
+| `cfg` | in | fi_cfg_t | register_map.fi_cfg | Uses trig_src, trigger, edge_rising, count, delay, width |
+| `ext_trig_pulse` | in | 1 (pulse) | pio_unit.fi_trig_pulse | FITRIG event; counted instead of pin edges when `cfg.trig_src` = 1 |
 | `arm_pulse` | in | 1 | register_map.fi_arm_pulse | Arm |
 | `cancel_pulse` | in | 1 | register_map.fi_cancel_pulse | Cancel (wins over arm) |
 | `pins_in` | in | 8 | gpio_fabric.pins_in | Synchronized pins; our own and external edges both count |
