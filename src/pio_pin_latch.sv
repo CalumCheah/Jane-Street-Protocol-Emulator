@@ -16,26 +16,39 @@ module pio_pin_latch (
     input  wire [7:0]  pw_we,
     input  wire [7:0]  pw_val,
     input  wire        pw_dir,
-    output wire [7:0]  out_d,
-    output wire [7:0]  dir_d,
+    output logic [7:0] out_d,
+    output logic [7:0] dir_d,
     output logic [7:0] out_q,
     output logic [7:0] dir_q
 );
 
-  for (genvar pin = 0; pin < 8; pin = pin + 1) begin : g_pin
-    wire ss_write = pin_en[pin] & ss_we[pin];
-    wire pw_write = pin_en[pin] & pw_we[pin];
+  wire [7:0] ss_write = pin_en & ss_we;
+  wire [7:0] pw_write = pin_en & pw_we;
 
-    // The fabric and these registers see the same reset and restart values.
-    // Side-set only takes priority on the latch it targets.
-    assign out_d[pin] = !rst_n                  ? 1'b0          :
-                       restart_park           ? park_val[pin] :
-                       (ss_write && !ss_dir)  ? ss_val[pin]   :
-                       (pw_write && !pw_dir)  ? pw_val[pin]   : out_q[pin];
-    assign dir_d[pin] = !rst_n                  ? 1'b0          :
-                       restart_park           ? park_en[pin]  :
-                       (ss_write && ss_dir)   ? ss_val[pin]   :
-                       (pw_write && pw_dir)   ? pw_val[pin]   : dir_q[pin];
+  always_comb begin
+    if (!rst_n) begin
+      out_d = '0;
+      dir_d = '0;
+    end else if (restart_park) begin
+      out_d = park_val;
+      dir_d = park_en;
+    end else begin
+      out_d = out_q;
+      dir_d = dir_q;
+
+      // Side-set only takes priority on the latch it targets.
+      for (int pin = 0; pin < 8; pin = pin + 1) begin
+        if (ss_write[pin] && !ss_dir)
+          out_d[pin] = ss_val[pin];
+        else if (pw_write[pin] && !pw_dir)
+          out_d[pin] = pw_val[pin];
+
+        if (ss_write[pin] && ss_dir)
+          dir_d[pin] = ss_val[pin];
+        else if (pw_write[pin] && pw_dir)
+          dir_d[pin] = pw_val[pin];
+      end
+    end
   end
 
   always_ff @(posedge clk) begin
