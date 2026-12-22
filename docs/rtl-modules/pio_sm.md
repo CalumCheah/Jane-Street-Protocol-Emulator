@@ -3,14 +3,14 @@ module: pio_sm
 file: src/pio_sm.sv
 parent: pio_unit
 instance: u_core
-children: [pio_decode]
+children: []
 connects_to: [pio_clkdiv, pio_fifo_pair, pio_pin_latch, pio_imem (via pio_unit), register_map (via pio_unit)]
 build_step: 5.3 to 5.7
-tags: [core, pc, x, y, isr, osr, crc, ext, shift, autopush, autopull, exec, stall, fault, wrap, side-set, delay]
+tags: [core, decode, reserved, legality, pc, x, y, isr, osr, crc, ext, shift, autopush, autopull, exec, stall, fault, wrap, side-set, delay]
 ---
 # pio_sm
 
-Single-stage PIO core. On each `sm_en` cycle: delay, select (pending EXEC else IMEM), side-set, stall check, execute, next PC, delay load. One instruction per SM cycle, 1 + delay cycles each. Faults on reserved words with PC left on the bad word. Sends pin writes as already-rotated 8-bit masks; never applies PIN_EN, park or pad logic.
+Single-stage PIO core. On each `sm_en` cycle: delay, select (pending EXEC else IMEM), side-set, stall check, execute, next PC, delay load. One instruction per SM cycle, 1 + delay cycles each. Faults on reserved words with PC left on the bad word. Sends pin writes as already-rotated 8-bit masks; never applies PIN_EN, park or pad logic. Decodes the instruction itself.
 
 ## Ports
 
@@ -50,13 +50,64 @@ Single-stage PIO core. On each `sm_en` cycle: delay, select (pending EXEC else I
 | `evt_rxstall` | out | 1 (pulse) | pio_unit.evt_rxstall | PUSH stalled on full RX |
 | `fi_trig_pulse` | out | 1 (pulse) | pio_unit.fi_trig_pulse | EXT FITRIG committed this SM cycle |
 
+## Code structure
+
+Decode is written inline here; there is no decode module and no decoded struct. Keep the file in this order, one commented section each, so it reads as the life of one instruction:
+
+1. **Select:** `word` = pending EXEC word, else `instr` from the SRAM (host INSTR while stopped).
+2. **Decode:** plain named slices of `word`, all in one block. No other section indexes `word`.
+3. **Side-set and delay split.**
+4. **Stall check.**
+5. **Execute:** one `case (op)` with a branch per opcode.
+6. **Next PC and fetch address.**
+7. **State registers:** one `always_ff`.
+
+```systemverilog
+// 2. Decode: names match docs/isa.md
+wire [7:0] opx        = word[31:24];              // SET literal high bits
+wire [3:0] jmp_pg     = word[23:20];              // JMP page offset
+wire [3:0] dlyhi      = word[19:16];              // delay high bits
+wire [2:0] op         = word[15:13];
+wire [4:0] dss        = word[12:8];               // shared delay / side-set field
+wire [2:0] jmp_cond   = word[7:5];
+wire [4:0] jmp_addr   = word[4:0];
+wire       wait_pol   = word[7];
+wire [1:0] wait_src   = word[6:5];
+wire [4:0] wait_idx   = word[4:0];
+wire [2:0] sd         = word[7:5];                // IN source; OUT, MOV, SET destination
+wire [5:0] bitcount   = {word[4:0] == 5'd0, word[4:0]};  // IN/OUT: 0 means 32
+wire       is_pull    = word[7];
+wire       if_flag    = word[6];                  // iffull or ifempty
+wire       block      = word[5];
+wire [1:0] mov_op     = word[4:3];
+wire [2:0] mov_src    = word[2:0];
+wire [12:0] set_data  = {opx, word[4:0]};
+wire [2:0] ext_sub    = word[7:5];
+wire [1:0] crc_bsrc   = word[4:3];
+wire       crc_dir    = word[2];                  // 0 reflected, 1 normal
+wire       reserved   = isa_pkg::is_reserved(word);
+
+// 3. Side-set and delay split (sideset_count 0 to 5, includes the enable bit)
+wire [2:0] ss_count   = cfg.pins.sideset_count;
+wire       ss_opt     = cfg.exec.side_en;         // dss[4] is a per-instruction enable
+wire [2:0] dly_bits   = 3'd5 - ss_count;
+wire [8:0] delay      = ({5'd0, dlyhi} << dly_bits) | {4'd0, dss & (5'h1f >> ss_count)};
+wire       ss_valid   = (ss_count != 3'd0) & (~ss_opt | dss[4]);
+wire [2:0] ss_width   = ss_count - {2'd0, ss_opt};    // used only when ss_valid
+wire [4:0] ss_data    = (ss_opt ? {1'b0, dss[3:0]} : dss) >> dly_bits;
+```
+
+- Overlapping names are intended: `word[7:5]` is a condition, a destination or a sub-op depending on `op`, and each opcode branch uses only its own names.
+- Compare against the `isa_pkg` enums (`OP_JMP`, `wait_src_e`, ...), never raw numbers.
+- Legality stays in the generated `isa_pkg::is_reserved`, so RTL and model share one definition. Test it on all 65,536 core words plus XT cases through a small wrapper in `test/unit/`; then check in `pio_sm` that a reserved word faults.
+
 ## Behavior reminders
 
 - Stall: WAIT false; blocking PULL on empty TX; blocking PUSH on full RX; OUT with autopull and nothing to pull; IN with autopush and RX full. A stalled instruction changes nothing but the stall flag (and side-set); its delay does not start.
 - Next PC: jump target {PC[8:5] + PG, addr} if taken; else WRAP_BOTTOM if PC == WRAP_TOP; else PC + 1 mod 512. OUT/MOV PC: {PC[8:5], value[4:0]}. Words from OUT/MOV EXEC are source[15:0] with XT = 0.
 - Fetch: `fetch_addr` = next PC when the SM advances this cycle, else `pc` (sm_en low, delay counting, stall, STOPPED). In the `restart_pulse` cycle it is `cfg.entry_pc`. It is driven in every state, so while STOPPED the SRAM keeps re-reading `pc` and the right word is ready on resume. This path (SRAM Q, decode, stall/condition, next-PC mux, SRAM address setup) is the critical path; keep it free of extra logic.
 - `instr` is ignored unless the SM is RUNNING: while stopped it can briefly hold a word the host is reading, which must not execute or fault.
-- Delay counter is 9 bits: {DLYHI, low delay bits}. SET literal is {OPX, data}, 13 bits.
+- Delay counter is 9 bits: {DLYHI, low delay bits}, packed with no gap. SET literal is {OPX, data}, 13 bits.
 - OUT EXEC / MOV EXEC ignore their own delay; the executed word runs next SM cycle with its own delay.
 - Pin ranges: OUT/MOV PINS use OUT_BASE/OUT_COUNT; SET uses SET_BASE/SET_COUNT; side-set uses SIDESET_BASE; IN/WAIT PIN/MOV from PINS use IN_BASE; JMP PIN uses JMP_PIN (absolute); WAIT GPIO is absolute. All wrap modulo 8.
 - A reserved word applies no side-set.

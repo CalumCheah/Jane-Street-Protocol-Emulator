@@ -12,7 +12,7 @@ A Tiny Tapeout (IHP 130 nm CMOS5L, 8x4 tiles) entry for the Jane Street protocol
 | --- | --- |
 | Port names, widths, directions, peers of a module | `docs/rtl-modules/<module>.md` |
 | Module list, instance tree, shared conventions, open interface questions | `docs/rtl-modules/README.md` |
-| Types (`profile_t`, `dec_t`, `fi_cfg_t`, `sm_state_e`), constants, helpers | `docs/rtl-modules/pkg_pio_pkg.md` |
+| Types (`profile_t`, `fi_cfg_t`, `sm_state_e`), constants, helpers | `docs/rtl-modules/pkg_pio_pkg.md` |
 | Instruction set, EXT semantics, reserved encodings | `docs/isa.md` (authoritative), `docs/rtl-modules/pkg_isa_pkg.md`, `isa/instructions.json` |
 | Host registers, banks, refusal rules, HOST_ERR causes | `docs/rtl-modules/register_map.md` |
 | Build order, behavior and the reason behind each decision | `docs/pio-engine-build-instructions.md` |
@@ -24,10 +24,10 @@ Read the module's file in `docs/rtl-modules/` before writing or changing that mo
 **Follow the module structure and I/O exactly.**
 
 - One module per file, at the path given in its doc (`src/<module>.sv`, top in `src/project.v`). Keep `src/` flat, as in the Tiny Tapeout template.
-- Use the instance tree in `docs/rtl-modules/README.md` as written: same modules, same parents, same instance names (`u_rst`, `u_spi`, `u_regs`, `u_prof`, `u_imem`, `u_sm0`, `u_div`, `u_core`, `u_dec`, `u_fifo`, `u_pins`, `u_fi`, `u_fab`).
+- Use the instance tree in `docs/rtl-modules/README.md` as written: same modules, same parents, same instance names (`u_rst`, `u_spi`, `u_regs`, `u_prof`, `u_imem`, `u_sm0`, `u_div`, `u_core`, `u_fifo`, `u_pins`, `u_fi`, `u_fab`).
 - Port names, widths, directions and parameters must match the module's doc. Don't add, drop, rename or widen ports on your own.
 - If an interface really has to change, update the docs for **both** ends of the connection (and `pkg_pio_pkg.md` for type changes) in the same commit as the RTL, and say why in the commit message.
-- Logic belongs in the module the docs assign it to. For example, PIN_EN, open-drain and park gating live in `gpio_fabric` and `pio_pin_latch`, never in `pio_sm`; refusal rules live only in `register_map`; `tt_um_pio_engine` is wiring only.
+- Logic belongs in the module the docs assign it to. For example, instruction decode is written inside `pio_sm` (there is no decode module), in the section order its doc gives; PIN_EN, open-drain and park gating live in `gpio_fabric` and `pio_pin_latch`, never in `pio_sm`; refusal rules live only in `register_map`; `tt_um_pio_engine` is wiring only.
 - Every new source file goes into `source_files` in `info.yaml`, or the flow won't see it.
 
 **Conventions from the docs (apply everywhere).**
@@ -50,7 +50,7 @@ Read the module's file in `docs/rtl-modules/` before writing or changing that mo
 - RESTART clears X, Y, ISR, OSR, counters, delay, pending EXEC and the divider, loads ENTRY_PC and loads park levels into the pin latches.
 - An open-drain pin is never driven high, and a pin outside PIN_EN is never driven. These are formal properties; don't add a path around them.
 - Two paths must close at 60 MHz post-route: SRAM Q to decode, stall/condition check and next-PC mux back to the SRAM address; and SRAM Q to decode, pin latch, fabric and pad register. Put nothing between the macro output and decode, and don't add logic to either path without saying so. Fallbacks, in order: 256 x 32 macro, register after the fabric, 48 MHz.
-- `pio_imem` uses SRAM macros only (no flop memory). RTL tests simulate IHP's behavioral macro model, copied unchanged into `src/` from IHP-Open-PDK (simulation only, not in `source_files`); compile it with `FUNCTIONAL` defined.
+- `pio_imem` with `USE_SRAM = 0` must behave identically (synchronous read) so RTL tests run without the macro model.
 
 Where the docs leave a behavior open, use the assumed answers listed under "Open interface questions" in `docs/rtl-modules/README.md`. If something is still unclear, stop and ask rather than invent behavior.
 

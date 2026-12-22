@@ -15,7 +15,7 @@ Shared constants, types and helper functions. Struct fields are listed MSB first
 | --- | --- | --- |
 | `N_PINS` | 8 | Protocol pins (uio) |
 | `INSTR_W` | 32 | Instruction word: XT [31:16] + PIO core [15:0] |
-| `IMEM_WORDS` | 512 | SRAM words; PC is 9 bits (timing fallback: 256 x 32 macro) |
+| `IMEM_WORDS` | 512 | SRAM words; PC is 9 bits (fallbacks: 256 SRAM, 128 flops) |
 | `PC_W` | 9 | log2(IMEM_WORDS) |
 | `N_PAGES` | 16 | 32-word pages (loader convention, PAGES masks, LOADED bits) |
 | `PAGE_WORDS` | 32 | Words per page |
@@ -91,34 +91,6 @@ Shared constants, types and helper functions. Struct fields are listed MSB first
 | count | 16 | Edges to count, 1 to 65,535 |
 | delay | 16 | Cycles after the last edge, 0 to 65,535 |
 | width | 16 | Disturbance cycles, 1 to 65,535 |
-
-### dec_t (decoded instruction, output of pio_decode)
-
-| Field | Width | Meaning |
-| --- | --- | --- |
-| op | 3 | Opcode |
-| reserved | 1 | Reserved encoding; SM faults |
-| delay | 9 | {DLYHI, delay bits left after side-set} |
-| ss_valid | 1 | Side-set applies to this instruction |
-| ss_data | 5 | Side-set value, right-aligned, enable bit removed |
-| ss_width | 3 | Side-set data bits |
-| jmp_cond | 3 | JMP condition |
-| jmp_pg | 4 | JMP page offset (XT PG) |
-| jmp_addr | 5 | JMP address within the target page |
-| wait_pol | 1 | WAIT polarity |
-| wait_src | 2 | WAIT source |
-| wait_idx | 5 | WAIT index |
-| sd | 3 | Source/destination for IN, OUT, MOV dst, SET |
-| bitcount | 6 | IN/OUT count 1 to 32 (0 decoded as 32) |
-| is_pull | 1 | 1 PULL, 0 PUSH |
-| if_flag | 1 | iffull (PUSH) or ifempty (PULL) |
-| block | 1 | Blocking PUSH/PULL |
-| mov_op | 2 | MOV operation |
-| mov_src | 3 | MOV source |
-| set_data | 13 | SET literal {OPX, data} |
-| ext_sub | 3 | EXT sub-op |
-| crc_bsrc | 2 | CRC bit source |
-| crc_dir | 1 | CRC direction: 0 reflected, 1 normal |
 
 ## Functions
 

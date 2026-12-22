@@ -12,20 +12,13 @@ Source of truth for behavior: `docs/isa.md` (instruction set and instruction mem
 ## Conventions (apply to every file)
 
 - Every module has `clk` and `rst_n` inputs. Port tables leave them out.
-- `rst_n` is the output of `reset_sync`, active low, used as a synchronous reset. Every flop has an explicit reset value. Exceptions: `reset_sync` (asynchronous clear from the raw reset) and `sync_2ff` (asynchronous clear, so no gate sits between its stages).
+- `rst_n` is the output of `reset_sync`, active low, used as a synchronous reset. Every flop has an explicit reset value.
 - One clock domain (`clk`, 60 MHz baseline, 48 MHz fallback). External inputs enter only through `sync_2ff`.
 - Suffixes: `_q` flop, `_d` combinational next value, `_n` active low, `_we` write enable, `_pulse` one-cycle strobe.
 - Pin vectors are 8 bits; bit i is `uio[i]`.
-- Types (`profile_t`, `fi_cfg_t`, `dec_t`, `sm_state_e`) are defined in `pio_pkg` (see `pkg_pio_pkg.md`).
+- Types (`profile_t`, `fi_cfg_t`, `sm_state_e`) are defined in `pio_pkg` (see `pkg_pio_pkg.md`).
 - "Peer" column format: `module.port`. `top` means the Tiny Tapeout top level `tt_um_pio_engine`.
 - SystemVerilog subset: packages, enums, packed structs, functions. No interfaces, no unpacked-array ports.
-- Tool limits found with Icarus 12 and Yosys 0.33 (both must accept the code):
-  - Refer to package items as `pkg::name`; Yosys rejects `import`.
-  - No assignment patterns (`'{...}`).
-  - No `$bits(pkg::type)`; take `$bits` of a signal instead.
-  - No multi-dimensional packed arrays (`logic [N-1:0][31:0]`); use a flat vector indexed with `[i*32 +: 32]`.
-  - Package functions must not fill a struct-typed local variable through member assignments; build the value as a concatenation.
-  - Call zero-argument functions such as `pio_pkg::profile_reset()` from procedural code, not from a continuous `assign`.
 
 ## Index
 
@@ -43,7 +36,6 @@ Source of truth for behavior: `docs/isa.md` (instruction set and instruction mem
 | pio_unit.md | pio_unit | src/pio_unit.sv | top | 5 |
 | pio_clkdiv.md | pio_clkdiv | src/pio_clkdiv.sv | pio_unit | 5.1 |
 | pio_sm.md | pio_sm | src/pio_sm.sv | pio_unit | 5.3 to 5.7 |
-| pio_decode.md | pio_decode | src/pio_decode.sv | pio_sm | 5.3, 5.7 |
 | pio_fifo_pair.md | pio_fifo_pair | src/pio_fifo_pair.sv | pio_unit | 5.5 |
 | pio_pin_latch.md | pio_pin_latch | src/pio_pin_latch.sv | pio_unit | 6 |
 | fault_injector.md | fault_injector | src/fault_injector.sv | top | 8 |
@@ -57,11 +49,10 @@ tt_um_pio_engine
 ├── host_spi           u_spi    (3 x sync_2ff: SCK, MOSI, CS_n)
 ├── register_map       u_regs
 ├── profile_regs       u_prof
-├── pio_imem           u_imem   (RM_IHPSG13_1P_512x32 macro u_sram)
+├── pio_imem           u_imem   (RM_IHPSG13_1P_512x32 macro u_sram, or flops)
 ├── pio_unit           u_sm0
 │   ├── pio_clkdiv     u_div
 │   ├── pio_sm         u_core
-│   │   └── pio_decode u_dec
 │   ├── pio_fifo_pair  u_fifo
 │   └── pio_pin_latch  u_pins
 ├── fault_injector     u_fi

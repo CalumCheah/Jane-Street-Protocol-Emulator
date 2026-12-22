@@ -18,7 +18,7 @@ Each instruction is a fixed 32-bit word: the 16-bit PIO core in [15:0] (RP2350 P
 | Next-PC fetch, no pipeline | The SM drives the SRAM address with next_pc, so the macro's address register acts as the PC. The word for cycle n+1 is read on the edge that ends cycle n. No bubbles on jumps, wrap, stalls or delays, and the timing contract is unchanged | Critical path becomes SRAM clock-to-Q, decode, stall and condition check, next-PC mux, SRAM address setup (and the pin path from the same Q). Estimated 12 to 13 ns at the slow corner; must be confirmed post-route |
 | Host writes IMEM only while the SM is stopped | Single port: a host write while running would steal a fetch cycle and break cycle-exact timing | Lose "reload a free slot while running"; with 512 words everything stays resident, so this is rarely needed. A dual-port 512x32 (685 x 220 um) would restore it |
 | IMEM readable by the host | The SRAM read port is free while stopped, so the loader can read back and verify every word | None |
-| Macro fallbacks behind one wrapper, no flop memory | `pio_imem` hides which macro is used, so a fallback does not change the SM or the timing contract: the 256 x 32 macro if timing does not close, or four proven 1024x8 macros side by side (7.0 ns clock-to-Q) if the 512 x 32 macro will not integrate. Only the 512 x 32 macro is wired up today | A fallback is RTL work in `pio_imem` when it is picked |
+| Two fallbacks behind one wrapper | `pio_imem` parameter USE_SRAM = 0 builds a 128 x 32 flop array with the same synchronous-read behavior, so a failed macro integration does not change the SM or the timing contract. A second fallback is four proven 1024x8 macros side by side (7.0 ns clock-to-Q) | Flop fallback limits programs to 128 words |
 
 Rejected again: fully custom or re-encoded ISA (no timing gain, loses every reference), and a fetch pipeline with branch prediction (adds bubbles and verification work that the next-PC fetch avoids).
 
@@ -33,7 +33,7 @@ Rejected again: fully custom or re-encoded ISA (no timing gain, loses every refe
 
 | XT field | Applies to | Meaning; 0 = PIO behavior |
 | --- | --- | --- |
-| DLYHI [19:16] | Every opcode | High bits of the delay: delay = {DLYHI, low delay bits}. Without side-set the delay is 0 to 511 cycles |
+| DLYHI [19:16] | Every opcode | High bits of the delay: delay = {DLYHI, low delay bits}, packed with no gap, so with d delay bits left after side-set the range is 0 to 2^(d+4) - 1: 511 cycles without side-set, 127 with 2 side-set bits |
 | PG [23:20] | JMP only (must be 0 elsewhere) | Page offset: target = {PC[8:5] + PG (mod 16), addr[4:0]}. PG = 0 stays in the current 32-word page, as PIO jumps do |
 | OPX [31:24] | SET: literal high bits. JMP and WAIT: reserved, must be 0. Others: must be 0 | SET literal = {OPX, data[4:0]}, 0 to 8,191; SET PINS/PINDIRS use the low SET_COUNT bits (0 to 8) |
 
