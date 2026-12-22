@@ -3,10 +3,10 @@ module: pio_imem
 file: src/pio_imem.sv
 parent: tt_um_pio_engine
 instance: u_imem
-children: [RM_IHPSG13_1P_512x32_c2_bm_bist (u_sram), or a flop array when USE_SRAM = 0]
+children: [RM_IHPSG13_1P_512x32_c2_bm_bist (u_sram)]
 connects_to: [pio_unit, register_map]
 build_step: 4, 5.2
-tags: [instruction memory, sram, macro, synchronous read, pages, loaded, fetch, critical path, fallback]
+tags: [instruction memory, sram, macro, synchronous read, pages, loaded, fetch, critical path]
 ---
 # pio_imem
 
@@ -16,9 +16,10 @@ tags: [instruction memory, sram, macro, synchronous read, pages, loaded, fetch, 
 
 | Name | Default | Meaning |
 | --- | --- | --- |
-| `DEPTH` | 512 | Words. 256 is the timing fallback (RM_IHPSG13_1P_256x32); 1024 the growth option |
+| `DEPTH` | 512 | Words. Only 512 is wired up; 256 (RM_IHPSG13_1P_256x32) is the timing fallback and 1024 the growth option, each added when picked. Other values fail elaboration |
 | `AW` | 9 | Address width, log2(DEPTH) |
-| `USE_SRAM` | 1 | 0 = 128 x 32 flop array with identical synchronous-read behavior (integration fallback, and fast simulation) |
+
+SRAM macros only: there is no flop memory, in silicon or in simulation.
 
 ## Ports
 
@@ -26,19 +27,31 @@ tags: [instruction memory, sram, macro, synchronous read, pages, loaded, fetch, 
 | --- | --- | --- | --- | --- |
 | `sm_addr` | in | 9 | pio_unit.imem_addr | Next PC; registered by the memory on this edge |
 | `sm_rdata` | out | 32 | pio_unit.imem_data | Word at the address registered on the previous edge |
-| `host_own` | in | 1 | register_map.imem_host_own | SM is STOPPED or FAULTED: host may use the port |
-| `host_we` | in | 1 | register_map.imem_we | Host write (second half-word arrived) |
-| `host_re` | in | 1 | register_map.imem_re | Host read request |
+| `host_own` | in | 1 | register_map.imem_host_own | SM is STOPPED or FAULTED: host accesses are allowed. Permission only; it does not switch the port mux by itself |
+| `host_we` | in | 1 (pulse) | register_map.imem_we | Host write (second half-word arrived), one cycle |
+| `host_re` | in | 1 (pulse) | register_map.imem_re | Host read request, one cycle |
 | `host_addr` | in | 9 | register_map.imem_addr | IMEM_ADDR |
 | `host_wdata` | in | 32 | register_map.imem_wdata | Word |
-| `host_rdata` | out | 32 | register_map.imem_rdata | Read data, valid the cycle after `host_re` |
+| `host_rdata` | out | 32 | register_map.imem_rdata | Read data, valid only in the cycle after `host_re`; the SM re-read replaces it on the next edge |
 | `load_abort` | in | 1 (pulse) | register_map.imem_load_abort | Ends a load in progress |
 | `loaded` | out | 16 | register_map.imem_loaded | LOADED per 32-word page |
 
 ## Rules
 
-- Port mux: `host_own` selects the host address and enables; otherwise the SM address with read enable every cycle. `register_map` never raises `host_we` or `host_re` unless `host_own` is high.
-- Macro tie-offs: byte mask all ones, BIST inputs inactive, `A_DLY` as in Tiny Tapeout's IHP SRAM example. Keep the macro placement and `ExtendPowerStripes` settings in the flow config.
+- Port mux: the host gets the port only in a cycle where it reads or writes. In every other cycle, stopped or running, the SM address is read:
+
+```systemverilog
+wire          host_sel = host_own & (host_we | host_re);
+wire [AW-1:0] mem_addr = host_sel ? host_addr : sm_addr;
+wire          mem_we   = host_sel & host_we;
+wire          mem_re   = ~mem_we;
+```
+
+- Why not mux on `host_own`: it is still high on the edge where RESTART or ENABLE takes effect, so the SRAM would miss ENTRY_PC (or the resume PC) and the first instruction would be a stale word. With this mux, that edge registers `sm_addr`, and the cycle after any host access re-reads the current PC.
+- `register_map` never raises `host_we` or `host_re` unless `host_own` is high, nor in a cycle where RESTART or ENABLE takes effect. Assert both.
+- Tests: RESTART into a different profile; resume right after a host read of another address; resume right after a host write to the word at `pc`. The first instruction must be the right word in each.
+- Macro tie-offs: `A_MEN` = 1, `A_BM` all ones (whole-word writes), `A_DLY` = 1 (IHP's model stops the simulation otherwise), BIST off (`A_BIST_EN` = 0, other BIST inputs 0). `A_REN` = not writing, so a write cycle leaves the read data unchanged (no write-through). Keep the macro placement and `ExtendPowerStripes` settings in the flow config.
+- Simulation: IHP's behavioral model (`RM_IHPSG13_1P_512x32_c2_bm_bist.v` and `RM_IHPSG13_1P_core_behavioral_bm_bist.v` from IHP-Open-PDK `ihp-sg13g2/libs.ref/sg13g2_sram/verilog`, which `sg13cmos5l_sram` links to). Both files are copied unchanged into `src/` from commit `e73adb4045731ddec21634146d536380057f6a26`; they are for simulation only and stay out of `source_files` in `info.yaml`, since the flow places the macro itself. Compile with `FUNCTIONAL` defined; Yosys reads it with `-lib` as a blackbox.
 - SRAM powers up with random contents; LOADED is the only proof a page was written.
-- LOADED: a write to word 0 of a page starts a load; in-order writes continue it; `load_abort` ends it; a write to word 31 while loading sets LOADED for that page. Only reset clears it.
+- LOADED: a write to word 0 of a page starts a load; in-order writes continue it; any other write, or `load_abort`, ends it; a write to word 31 while loading sets LOADED for that page. Only reset clears it. A word-0 write in the same cycle as `load_abort` still starts a new load.
 - Never place logic between the macro output and `sm_rdata`; the decode path starts at the macro's Q.

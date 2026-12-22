@@ -24,3 +24,5 @@ tags: [clock divider, fractional, 16.8, clock enable, baud]
 ## Notes
 
 - With FRAC != 0, consecutive SM cycles differ by at most one system cycle.
+- Phase, which the model must match: each `sm_en` adds FRAC to an 8-bit accumulator cleared on RESTART, and a carry makes the next period INT + 1. The k-th `sm_en` after the first therefore comes k x INT + floor(k x FRAC / 256) cycles after it (INT = 0 counts as 65,536). To be confirmed against RP2350 traces.
+- While `run` is low the divider holds, so ENABLE without RESTART continues the current period.

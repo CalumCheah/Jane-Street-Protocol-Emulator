@@ -17,7 +17,7 @@ Every decision below traces back to one of these rules from the [competition pag
 | Pins | 8 in, 8 out, 8 bidirectional, plus clock and reset; no analog pads | PIO GPIO space is the 8 uio pins; host link uses ui\_in\[2:0\] and uo\_out\[0\] |
 | Pad speed | About 10 ns round trip, about 66 MHz max output (estimates) | Fast SPI receive is pad-limited, not SM-limited; add sync bypass for SM-clocked inputs |
 | Clock | No required frequency; 60 MHz confirmed on the demo board | 60 MHz baseline, 48 MHz fallback, fractional divider for exact baud rates |
-| SRAM | IHP macros allowed, but power-stripe, LVS and IR-drop checks are needed | One 512 x 32 macro holds the instructions; budget time for placement, power stripes, LVS and IR drop, and keep a flop fallback |
+| SRAM | IHP macros allowed, but power-stripe, LVS and IR-drop checks are needed | One 512 x 32 macro holds the instructions; budget time for placement, power stripes, LVS and IR drop; fallbacks are other IHP macros, never flops |
 | Reset and deselection | Flops do not start at 0; deselection powers down and loses state | Reset every register explicitly; host reloads programs after reselection |
 | Program loading | Loading is part of the design; demo board’s RP2350 is the natural host | Host SPI link plus a host driver that loads all programs once |
 | Submission | Public repo with RTL, tests, passing GDS and precheck, architecture and ISA docs, assembler or toolchain, example programs, verification write-up, AI-use statement | Each item is a build step below, not an afterthought |
@@ -87,7 +87,7 @@ The overriding reason is schedule: with one month left, spend it on RTL and veri
 
 | Decision | Constraint it answers | Why | Cost, or alternative rejected |
 | --- | --- | --- | --- |
-| 512 x 32 single-port IHP SRAM, read with the next PC | Area is favored; protocol breadth; 60 MHz | All baseline and stretch programs stay resident. Driving the SRAM address with the next PC hides the synchronous read, so jumps and wrap still cost nothing; 6.4 ns slow-corner clock-to-Q leaves about 10 ns per cycle. Frees about 3,100 flops, but brings back the old plan’s top risk | SRAM integration risk (placement, power stripes, LVS, IR drop; only the 1024x8 macro is silicon-proven). Fallbacks: 256 x 32 macro, or a 128 x 32 flop array behind the same wrapper. Host IMEM access only while stopped |
+| 512 x 32 single-port IHP SRAM, read with the next PC | Area is favored; protocol breadth; 60 MHz | All baseline and stretch programs stay resident. Driving the SRAM address with the next PC hides the synchronous read, so jumps and wrap still cost nothing; 6.4 ns slow-corner clock-to-Q leaves about 10 ns per cycle. Frees about 3,100 flops, but brings back the old plan’s top risk | SRAM integration risk (placement, power stripes, LVS, IR drop; only the 1024x8 macro is silicon-proven). Fallbacks: 256 x 32 macro, or four 1024 x 8 macros behind the same wrapper. Host IMEM access only while stopped |
 | Sixteen 32-word pages, one 9-bit PC | Protocol breadth; switching speed | PIO's 5-bit jumps stay valid inside a page, so pioasm programs load in any page unchanged; XT page bits let a long program span pages; pages are the unit of the LOADED bits and each profile's PAGES mask | A PAGES mask per profile replaces the 2-bit SLOT field |
 | All baseline programs resident | Demo of several protocols; host link speed | UART TX, UART RX, SPI and I2C stay loaded; no reload to switch | Pages 4 to 15, about 380 words, are the room for stretch protocols |
 
@@ -140,10 +140,10 @@ Work in this order. Each step has a completion check; do not start a step that d
 4. **Measure the critical path first.**
    - Integrate the 512 x 32 SRAM macro on its own first (placement, ExtendPowerStripes, precheck, LVS, IR drop), then place a minimal SM with it. Check SRAM Q to decode to stall check to next-PC to SRAM address, and SRAM Q to pin latch to fabric to pad register, post-route, at 60 MHz.
    - Why: the whole timing contract assumes one-cycle fetch to pad; post-route is the only number the rules accept.
-   - Done when: 60 MHz closes, or the team picks the fallback (256 x 32 macro, register after the fabric, 48 MHz, or the flop array if the macro will not integrate).
+   - Done when: 60 MHz closes, or the team picks the fallback (256 x 32 macro, register after the fabric, 48 MHz, or four 1024 x 8 macros if the 512 x 32 macro will not integrate).
 5. **Build the SM core.** Add one feature at a time, each with a test against the emulator.
    1. clkdiv: 16.8 accumulator, INT = 0 means 65,536, cleared on restart.
-   2. pio\_imem: SRAM wrapper (512 x 32, synchronous read at the next PC, host port only while stopped, LOADED bit per page) plus a USE\_SRAM = 0 flop model that behaves identically.
+   2. pio\_imem: SRAM wrapper (512 x 32, synchronous read at the next PC, host port only while stopped, LOADED bit per page). Tests simulate IHP's behavioral model of the macro.
    3. pio\_sm minimum: 9-bit PC with next-PC fetch, XT page jumps, 9-bit delay and 13-bit SET literal, wrap, JMP, SET, MOV, WAIT (including JMPPIN), delay and side-set (side-set applies even when the instruction stalls). Check: blink matches the RP2350 trace exactly.
    4. Shift path: OSR, ISR, shift counts, IN, OUT, PUSH, PULL, autopush, autopull, thresholds (0 means 32).
    5. FIFOs: 4 x 32 each, joinable to 8, STATUS\_SEL and STATUS\_N for MOV STATUS, FDEBUG sticky flags.

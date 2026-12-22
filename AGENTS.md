@@ -50,7 +50,7 @@ Read the module's file in `docs/rtl-modules/` before writing or changing that mo
 - RESTART clears X, Y, ISR, OSR, counters, delay, pending EXEC and the divider, loads ENTRY_PC and loads park levels into the pin latches.
 - An open-drain pin is never driven high, and a pin outside PIN_EN is never driven. These are formal properties; don't add a path around them.
 - Two paths must close at 60 MHz post-route: SRAM Q to decode, stall/condition check and next-PC mux back to the SRAM address; and SRAM Q to decode, pin latch, fabric and pad register. Put nothing between the macro output and decode, and don't add logic to either path without saying so. Fallbacks, in order: 256 x 32 macro, register after the fabric, 48 MHz.
-- `pio_imem` with `USE_SRAM = 0` must behave identically (synchronous read) so RTL tests run without the macro model.
+- `pio_imem` uses SRAM macros only (no flop memory). RTL tests simulate IHP's behavioral macro model, copied unchanged into `src/` from IHP-Open-PDK (simulation only, not in `source_files`); compile it with `FUNCTIONAL` defined.
 
 Where the docs leave a behavior open, use the assumed answers listed under "Open interface questions" in `docs/rtl-modules/README.md`. If something is still unclear, stop and ask rather than invent behavior.
 

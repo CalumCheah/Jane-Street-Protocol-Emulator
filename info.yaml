@@ -21,6 +21,9 @@ project:
     - "pio_pkg.sv"
     - "reset_sync.v"
     - "sync_2ff.v"
+    - "pio_imem.sv"
+    - "pio_fifo_pair.sv"
+    - "pio_clkdiv.sv"
     - "project.v"
 
 # The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.

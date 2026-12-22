@@ -42,19 +42,19 @@ Decodes every host request and applies every refusal rule. Owns CTRL, the active
 | `prof_raddr` | out | 4 | profile_regs.raddr | Readback address |
 | `prof_rdata` | in | 16 | profile_regs.rdata | Readback data |
 | `prof_pages` | in | 64 | profile_regs.pages_of | PAGES of each profile, 16 bits each |
-| `active_prof` | out | 2 | profile_regs.active_sel | Loads from CTRL.PROFILE on RESTART |
+| `active_prof` | out | 2 | profile_regs.active_sel | Loads from CTRL.PROFILE on RESTART; must already hold the new value in the cycle `sm_restart_pulse` is high, because the SM fetches ENTRY_PC in that cycle |
 | `act_cfg` | in | profile_t | profile_regs.act_cfg | Active profile (HOST16, shift dirs, PAGES) |
 
 ### Instruction memory
 
 | Port | Dir | Width | Peer | Description |
 | --- | --- | --- | --- | --- |
-| `imem_host_own` | out | 1 | pio_imem.host_own | SM not RUNNING: host owns the single SRAM port |
-| `imem_we` | out | 1 | pio_imem.host_we | IMEM_DATA write (second half-word) |
-| `imem_re` | out | 1 | pio_imem.host_re | IMEM_DATA read |
+| `imem_host_own` | out | 1 | pio_imem.host_own | SM not RUNNING: host accesses allowed. The host takes the port only in `imem_we` or `imem_re` cycles |
+| `imem_we` | out | 1 (pulse) | pio_imem.host_we | IMEM_DATA write (second half-word). Never in a cycle where RESTART or ENABLE takes effect |
+| `imem_re` | out | 1 (pulse) | pio_imem.host_re | IMEM_DATA read. Same restriction as `imem_we` |
 | `imem_addr` | out | 9 | pio_imem.host_addr | IMEM_ADDR (auto-increments after each word) |
 | `imem_wdata` | out | 32 | pio_imem.host_wdata | Word: [31:16] from the first write, [15:0] from the second |
-| `imem_rdata` | in | 32 | pio_imem.host_rdata | Read word, one cycle after `imem_re` |
+| `imem_rdata` | in | 32 | pio_imem.host_rdata | Read word, valid only in the cycle after `imem_re`; capture it then |
 | `imem_load_abort` | out | 1 (pulse) | pio_imem.load_abort | IMEM_ADDR written, or an IMEM_DATA read committed |
 | `imem_loaded` | in | 16 | pio_imem.loaded | LOADED per page |
 

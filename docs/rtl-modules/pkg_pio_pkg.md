@@ -15,7 +15,7 @@ Shared constants, types and helper functions. Struct fields are listed MSB first
 | --- | --- | --- |
 | `N_PINS` | 8 | Protocol pins (uio) |
 | `INSTR_W` | 32 | Instruction word: XT [31:16] + PIO core [15:0] |
-| `IMEM_WORDS` | 512 | SRAM words; PC is 9 bits (fallbacks: 256 SRAM, 128 flops) |
+| `IMEM_WORDS` | 512 | SRAM words; PC is 9 bits (timing fallback: 256 x 32 macro) |
 | `PC_W` | 9 | log2(IMEM_WORDS) |
 | `N_PAGES` | 16 | 32-word pages (loader convention, PAGES masks, LOADED bits) |
 | `PAGE_WORDS` | 32 | Words per page |

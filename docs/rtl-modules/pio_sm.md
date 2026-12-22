@@ -54,7 +54,8 @@ Single-stage PIO core. On each `sm_en` cycle: delay, select (pending EXEC else I
 
 - Stall: WAIT false; blocking PULL on empty TX; blocking PUSH on full RX; OUT with autopull and nothing to pull; IN with autopush and RX full. A stalled instruction changes nothing but the stall flag (and side-set); its delay does not start.
 - Next PC: jump target {PC[8:5] + PG, addr} if taken; else WRAP_BOTTOM if PC == WRAP_TOP; else PC + 1 mod 512. OUT/MOV PC: {PC[8:5], value[4:0]}. Words from OUT/MOV EXEC are source[15:0] with XT = 0.
-- Fetch: `fetch_addr` = next PC when the SM advances this cycle, else `pc` (sm_en low, delay counting, stall, STOPPED). On RESTART it is ENTRY_PC. This path (SRAM Q, decode, stall/condition, next-PC mux, SRAM address setup) is the critical path; keep it free of extra logic.
+- Fetch: `fetch_addr` = next PC when the SM advances this cycle, else `pc` (sm_en low, delay counting, stall, STOPPED). In the `restart_pulse` cycle it is `cfg.entry_pc`. It is driven in every state, so while STOPPED the SRAM keeps re-reading `pc` and the right word is ready on resume. This path (SRAM Q, decode, stall/condition, next-PC mux, SRAM address setup) is the critical path; keep it free of extra logic.
+- `instr` is ignored unless the SM is RUNNING: while stopped it can briefly hold a word the host is reading, which must not execute or fault.
 - Delay counter is 9 bits: {DLYHI, low delay bits}. SET literal is {OPX, data}, 13 bits.
 - OUT EXEC / MOV EXEC ignore their own delay; the executed word runs next SM cycle with its own delay.
 - Pin ranges: OUT/MOV PINS use OUT_BASE/OUT_COUNT; SET uses SET_BASE/SET_COUNT; side-set uses SIDESET_BASE; IN/WAIT PIN/MOV from PINS use IN_BASE; JMP PIN uses JMP_PIN (absolute); WAIT GPIO is absolute. All wrap modulo 8.

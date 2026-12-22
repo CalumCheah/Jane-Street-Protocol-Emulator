@@ -23,6 +23,7 @@ Source of truth for behavior: `docs/isa.md` (instruction set and instruction mem
   - Refer to package items as `pkg::name`; Yosys rejects `import`.
   - No assignment patterns (`'{...}`).
   - No `$bits(pkg::type)`; take `$bits` of a signal instead.
+  - No multi-dimensional packed arrays (`logic [N-1:0][31:0]`); use a flat vector indexed with `[i*32 +: 32]`.
   - Package functions must not fill a struct-typed local variable through member assignments; build the value as a concatenation.
   - Call zero-argument functions such as `pio_pkg::profile_reset()` from procedural code, not from a continuous `assign`.
 
@@ -56,7 +57,7 @@ tt_um_pio_engine
 ├── host_spi           u_spi    (3 x sync_2ff: SCK, MOSI, CS_n)
 ├── register_map       u_regs
 ├── profile_regs       u_prof
-├── pio_imem           u_imem   (RM_IHPSG13_1P_512x32 macro u_sram, or flops)
+├── pio_imem           u_imem   (RM_IHPSG13_1P_512x32 macro u_sram)
 ├── pio_unit           u_sm0
 │   ├── pio_clkdiv     u_div
 │   ├── pio_sm         u_core
