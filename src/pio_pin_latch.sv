@@ -1,5 +1,9 @@
 // OUT and DIR latches. The fabric samples their next values on the same
 // edge that commits them here. See docs/rtl-modules/pio_pin_latch.md.
+//
+// Priority: reset, then RESTART (load park levels), then per pin: a pin
+// outside PIN_EN holds its park level (so a pin added to PIN_EN starts at
+// park), else side-set wins over an OUT/SET/MOV write to the same latch.
 
 `default_nettype none
 
@@ -38,12 +42,17 @@ module pio_pin_latch (
 
       // Side-set only takes priority on the latch it targets.
       for (int pin = 0; pin < 8; pin = pin + 1) begin
-        if (ss_write[pin] && !ss_dir)
+        if (!pin_en[pin]) begin
+          out_d[pin] = park_val[pin];
+          dir_d[pin] = park_en[pin];
+        end else if (ss_write[pin] && !ss_dir)
           out_d[pin] = ss_val[pin];
         else if (pw_write[pin] && !pw_dir)
           out_d[pin] = pw_val[pin];
 
-        if (ss_write[pin] && ss_dir)
+        if (!pin_en[pin])
+          ;  // park level, set above
+        else if (ss_write[pin] && ss_dir)
           dir_d[pin] = ss_val[pin];
         else if (pw_write[pin] && pw_dir)
           dir_d[pin] = pw_val[pin];

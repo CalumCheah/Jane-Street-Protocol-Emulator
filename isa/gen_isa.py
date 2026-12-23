@@ -265,8 +265,9 @@ def emit_sv(isa: dict) -> str:
     a = L.append
     a(f"// {HEADER}")
     a("//")
-    a("// ISA v4 (docs/isa.md): 32-bit words, XT half [31:16] plus the RP2350 PIO")
-    a("// 16-bit core [15:0], IRQ removed, opcode 110 reused as EXT. Field functions")
+    a("// ISA v4 (docs/isa.md): 32-bit words, XT half [31:16] plus a 16-bit core")
+    a("// [15:0] that borrows the RP2350 PIO encoding, with IRQ, OUT EXEC and MOV EXEC")
+    a("// removed and opcode 110 reused as EXT. Field functions")
     a("// return raw bits; compare them with the enum literals below. is_reserved()")
     a("// flags every reserved encoding.")
     a("")

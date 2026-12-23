@@ -1,15 +1,15 @@
 {
   "_about": [
-    "Single source of truth for the instruction set, ISA v4 (docs/isa.md): fixed 32-bit words, XT half [31:16] plus the RP2350 PIO 16-bit core [15:0] (pioasm .pio_version 1), IRQ removed, opcode 110 reused as EXT.",
+    "Single source of truth for the instruction set, ISA v4 (docs/isa.md): fixed 32-bit words, XT half [31:16] plus a 16-bit core [15:0] that borrows the RP2350 PIO encoding (pioasm .pio_version 1), with IRQ, OUT EXEC and MOV EXEC removed and opcode 110 reused as EXT.",
     "Edit this file, then run: python isa/gen_isa.py",
     "Generated from it: src/isa_pkg.sv (RTL) and model/isa_legality.py (software model). Never edit those by hand.",
-    "Bit codes are written MSB first, as binary strings, so they can be read against docs/isa.md and the RP2350 datasheet (PIO instruction set)."
+    "Bit codes are written MSB first, as binary strings, so they can be read against docs/isa.md."
   ],
 
   "review": {
-    "against": "RP2350 datasheet, PIO instruction set encoding, and docs/isa.md v4 (XT and EXT)",
+    "against": "docs/isa.md v4 (the RP2350 PIO encoding is the starting point, not a conformance target)",
     "reviewed_by": null,
-    "note": "Build step 2 is done only when a second person has checked the reserved list below against the datasheet and filled in reviewed_by."
+    "note": "Build step 2 is done only when a second person has checked the reserved list below against docs/isa.md and filled in reviewed_by."
   },
 
   "word_bits": 32,
@@ -37,7 +37,7 @@
       "fields": [
         { "name": "pol", "bits": [7, 7], "doc": "Polarity: wait for 1 when set, 0 when clear" },
         { "name": "src", "bits": [6, 5], "enum": "wait_src", "doc": "Source" },
-        { "name": "idx", "bits": [4, 0], "doc": "GPIO number, pin index relative to IN_BASE, or JMPPIN offset" }
+        { "name": "idx", "bits": [4, 0], "doc": "GPIO number (0 to 7), pin index relative to IN_BASE (0 to 7), or JMPPIN offset (0 to 3)" }
       ]
     },
     {
@@ -76,7 +76,7 @@
       "doc": "Ours (IRQ on RP2040/RP2350): CRC unit and fault-injector trigger",
       "fields": [
         { "name": "sub",      "bits": [7, 5], "enum": "ext_sub", "doc": "Sub-op" },
-        { "name": "bsrc",     "bits": [4, 3], "enum": "crc_bsrc", "doc": "CRC bit source" },
+        { "name": "bsrc",     "bits": [4, 3], "enum": "crc_bsrc", "doc": "CRC bit source: the bit the next OUT shifts (00, 01) or the last bit IN shifted in (10)" },
         { "name": "dir",      "bits": [2, 2], "doc": "CRC direction: 0 reflected (LSB first), 1 normal (MSB first)" },
         { "name": "crc_zero", "bits": [1, 0], "doc": "CRC: must be 0" },
         { "name": "args",     "bits": [4, 0], "overlay": true, "doc": "All argument bits; must be 0 for CRCLD, CRCRD, FITRIG" }
@@ -114,14 +114,14 @@
       "name": "out_dst", "bits": 3, "prefix": "OUT_",
       "values": {
         "PINS": "000", "X": "001", "Y": "010", "NULL": "011",
-        "PINDIRS": "100", "PC": "101", "ISR": "110", "EXEC": "111"
+        "PINDIRS": "100", "PC": "101", "ISR": "110"
       }
     },
     {
       "name": "mov_dst", "bits": 3, "prefix": "MOV_DST_",
       "values": {
         "PINS": "000", "X": "001", "Y": "010", "PINDIRS": "011",
-        "EXEC": "100", "PC": "101", "ISR": "110", "OSR": "111"
+        "PC": "101", "ISR": "110", "OSR": "111"
       }
     },
     {
@@ -141,7 +141,7 @@
     },
     {
       "name": "crc_bsrc", "bits": 2, "prefix": "BSRC_",
-      "values": { "OSR_LSB": "00", "OSR_MSB": "01", "ISR_MSB": "10", "ISR_LSB": "11" }
+      "values": { "OSR_LSB": "00", "OSR_MSB": "01", "IN_LAST": "10" }
     },
     {
       "name": "set_dst", "bits": 3, "prefix": "SET_",
@@ -162,14 +162,18 @@
     { "opcode": { "not": ["SET"] }, "match": { "opx": { "min": 1, "max": 255 } }, "status": "frozen", "why": "XT OPX non-zero outside SET (kept for future JMP and WAIT extensions)" },
     { "opcode": "EXT",  "match": { "sub": { "min": 4, "max": 7 } },               "status": "frozen", "why": "EXT sub-op 100 to 111" },
     { "opcode": "EXT",  "match": { "sub": "CRC",    "crc_zero": { "min": 1, "max": 3 } },  "status": "frozen", "why": "EXT CRC with [1:0] non-zero" },
+    { "opcode": "EXT",  "match": { "sub": "CRC",    "bsrc": "11" },                         "status": "frozen", "why": "EXT CRC bit source 11" },
     { "opcode": "EXT",  "match": { "sub": "CRCLD",  "args": { "min": 1, "max": 31 } },     "status": "frozen", "why": "EXT CRCLD with [4:0] non-zero" },
     { "opcode": "EXT",  "match": { "sub": "CRCRD",  "args": { "min": 1, "max": 31 } },     "status": "frozen", "why": "EXT CRCRD with [4:0] non-zero" },
     { "opcode": "EXT",  "match": { "sub": "FITRIG", "args": { "min": 1, "max": 31 } },     "status": "frozen", "why": "EXT FITRIG with [4:0] non-zero" },
     { "opcode": "WAIT", "match": { "src": "10" },                                  "status": "frozen", "why": "WAIT src 10 (was IRQ)" },
     { "opcode": "WAIT", "match": { "src": "JMPPIN", "idx": { "min": 4, "max": 31 } }, "status": "frozen", "why": "WAIT JMPPIN with idx[4:2] non-zero" },
     { "opcode": "WAIT", "match": { "src": "GPIO",   "idx": { "min": 8, "max": 31 } }, "status": "frozen", "why": "WAIT GPIO index 8 to 31: only uio[7:0] exist" },
+    { "opcode": "WAIT", "match": { "src": "PIN",    "idx": { "min": 8, "max": 31 } }, "status": "frozen", "why": "WAIT PIN index 8 to 31: only 8 pins, no silent wrap" },
     { "opcode": "IN",   "match": { "src": "100" },                                 "status": "frozen", "why": "IN src 100" },
     { "opcode": "IN",   "match": { "src": "101" },                                 "status": "frozen", "why": "IN src 101" },
+    { "opcode": "OUT",  "match": { "dst": "111" },                                 "status": "frozen", "why": "OUT dst 111 (was EXEC)" },
+    { "opcode": "MOV",  "match": { "dst": "100" },                                 "status": "frozen", "why": "MOV dst 100 (was EXEC)" },
     { "opcode": "MOV",  "match": { "op": "11" },                                   "status": "frozen", "why": "MOV op 11" },
     { "opcode": "MOV",  "match": { "src": "100" },                                 "status": "frozen", "why": "MOV src 100" },
     { "opcode": "SET",  "match": { "dst": "011" },                                 "status": "frozen", "why": "SET dst 011" },

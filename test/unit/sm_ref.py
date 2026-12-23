@@ -1,7 +1,7 @@
-"""Cycle-level reference model of one PIO-compatible SM, for the pio_sm bench.
+"""Cycle-level reference model of one PIO-inspired SM, for the pio_sm bench.
 
-Written from docs/isa.md and docs/rtl-modules/pio_sm.md (plus the RP2040 /
-RP2350 PIO rules those docs defer to), not from the RTL. It models what the
+Written from docs/isa.md and docs/rtl-modules/pio_sm.md, not from the RTL.
+It models what the
 bench wraps around pio_sm: the 16.8 divider, the FIFO pair, the pin latches,
 and an instruction memory read "instantly" at PC. The RTL reads a synchronous
 SRAM at the next PC instead, so agreeing with this model cycle by cycle is
@@ -18,24 +18,25 @@ from isa_legality import is_reserved  # noqa: E402  (generated from isa/instruct
 
 M32 = 0xFFFFFFFF
 STOPPED, RUNNING, FAULTED = 0, 1, 3
+FAULT_NONE, FAULT_RESERVED, FAULT_PAGE = 0, 1, 2
 
 # ---------------------------------------------------------------------------
 # Profile (profile_t), packed MSB first as in docs/rtl-modules/pkg_pio_pkg.md
 # ---------------------------------------------------------------------------
 PROFILE_FIELDS = [
-    ("entry_pc", 9), ("clkdiv_int", 16), ("clkdiv_frac", 8),
+    ("entry_pc", 9), ("idle_pc", 9), ("clkdiv_int", 16), ("clkdiv_frac", 8),
     # exec
     ("pages", 16), ("wrap_bottom", 9), ("wrap_top", 9), ("jmp_pin", 3),
     ("side_en", 1), ("side_pindir", 1), ("status_sel", 1), ("status_n", 4),
+    ("host16", 1),
     # shift
     ("autopush", 1), ("autopull", 1), ("push_thresh", 5), ("pull_thresh", 5),
     ("in_shiftdir", 1), ("out_shiftdir", 1), ("fjoin_tx", 1), ("fjoin_rx", 1),
-    ("host16", 1),
     # pins
     ("out_base", 3), ("out_count", 4), ("set_base", 3), ("set_count", 4),
     ("sideset_base", 3), ("sideset_count", 3), ("in_base", 3),
 ]
-assert sum(w for _, w in PROFILE_FIELDS) == 117
+assert sum(w for _, w in PROFILE_FIELDS) == 126
 
 PROFILE_RESET = dict({n: 0 for n, _ in PROFILE_FIELDS},
                      clkdiv_int=1, pages=1, wrap_top=511, in_shiftdir=1, out_shiftdir=1)
@@ -97,13 +98,13 @@ def set_(dst, value, dss=0, dlyhi=0):
 J_ALWAYS, J_NOT_X, J_X_DEC, J_NOT_Y, J_Y_DEC, J_X_NE_Y, J_PIN, J_NOT_OSRE = range(8)
 W_GPIO, W_PIN, W_JMPPIN = 0, 1, 3
 I_PINS, I_X, I_Y, I_NULL, I_ISR, I_OSR = 0, 1, 2, 3, 6, 7
-O_PINS, O_X, O_Y, O_NULL, O_PINDIRS, O_PC, O_ISR, O_EXEC = range(8)
-M_PINS, M_X, M_Y, M_PINDIRS, M_EXEC, M_PC, M_ISR, M_OSR = range(8)
+O_PINS, O_X, O_Y, O_NULL, O_PINDIRS, O_PC, O_ISR = range(7)   # 111 reserved (was EXEC)
+M_PINS, M_X, M_Y, M_PINDIRS, M_PC, M_ISR, M_OSR = 0, 1, 2, 3, 5, 6, 7  # 100 reserved
 MS_PINS, MS_X, MS_Y, MS_NULL, MS_STATUS, MS_ISR, MS_OSR = 0, 1, 2, 3, 5, 6, 7
 MOP_NONE, MOP_INV, MOP_REV = 0, 1, 2
 S_PINS, S_X, S_Y, S_PINDIRS = 0, 1, 2, 4
 E_CRC, E_CRCLD, E_CRCRD, E_FITRIG = 0, 1, 2, 3
-B_OSR_LSB, B_OSR_MSB, B_ISR_MSB, B_ISR_LSB = range(4)
+B_OSR_LSB, B_OSR_MSB, B_IN_LAST = range(3)               # 11 reserved
 
 
 def crc(bsrc, norm, dss=0, dlyhi=0):
@@ -153,12 +154,13 @@ class SmRef:
     # -- reset values (rst_n) --
     def reset(self):
         self.state = STOPPED
+        self.fault_cause = FAULT_NONE
         self.pc = 0
         self.x = self.y = self.isr = self.osr = 0
         self.isr_cnt, self.osr_cnt = 0, 32
         self.delay = 0
-        self.latch, self.pend, self.host = 0, False, False
         self.crc = self.poly = 0
+        self.in_last = 0
         self.stalled = self.idle = False
         self.div_cnt, self.div_acc = 0, 0
         self.tx, self.rx = Fifo(), Fifo()
@@ -173,7 +175,7 @@ class SmRef:
         self.rx.depth = 0 if jt else (2 * d if jr else d)
 
     # -- one system cycle --
-    def cycle(self, enable=0, restart=0, clear_fault=0, exec_pulse=0, exec_instr=0,
+    def cycle(self, enable=0, restart=0, clear_fault=0,
               pins=0, txf_push=0, txf_wdata=0, rxf_pop=0):
         """Advance one clk edge. Returns the combinational outputs of the
         cycle (before the edge)."""
@@ -182,7 +184,6 @@ class SmRef:
              "evt_txstall": 0, "evt_rxstall": 0, "fi_trig": 0, "sm_en": 0}
 
         running = self.state == RUNNING
-        stopped = self.state == STOPPED
 
         # divider
         div_int = c["clkdiv_int"] or 65536
@@ -190,11 +191,10 @@ class SmRef:
         o["sm_en"] = int(sm_en)
 
         sm_cycle = sm_en and not restart
-        host_go = self.pend and self.host and stopped and not restart
-        issue = (sm_cycle and self.delay == 0) or host_go
-        use_latch = self.pend and (not self.host or host_go)
-        w = self.latch if use_latch else self.mem.get(self.pc, 0)
-        self.last = {"pc": self.pc, "word": w, "issue": issue, "latch": use_latch,
+        issue = sm_cycle and self.delay == 0
+        w = self.mem.get(self.pc, 0)
+        page_bad = not (c["pages"] >> (self.pc >> 5)) & 1
+        self.last = {"pc": self.pc, "word": w, "issue": issue,
                      "state": self.state, "isr_cnt": self.isr_cnt, "osr_cnt": self.osr_cnt,
                      "rx": len(self.rx.q), "tx": len(self.tx.q)}
 
@@ -204,7 +204,7 @@ class SmRef:
 
         ex = None
         if issue:
-            ex = self._execute(w, pins, tx_empty, rx_full, tx_head)
+            ex = self._execute(w, page_bad, pins, tx_empty, rx_full, tx_head)
 
         # side-set (applies on stalled cycles too, never on reserved words)
         ss_we = ss_val = 0
@@ -223,7 +223,7 @@ class SmRef:
             pc_d = c["entry_pc"]
         elif commit and ex["jump"] is not None:
             pc_d = ex["jump"]
-        elif commit and not use_latch:
+        elif commit:
             pc_d = c["wrap_bottom"] if self.pc == c["wrap_top"] else (self.pc + 1) & 511
         else:
             pc_d = self.pc
@@ -234,17 +234,21 @@ class SmRef:
         sm_push = commit and ex["push"]
         o["tx_pop"], o["rx_push"] = int(sm_pop), int(sm_push)
         o["fi_trig"] = int(commit and ex["trig"])
-        if sm_cycle and ex is not None and not ex["reserved"]:
+        if ex is not None and not ex["reserved"]:
             o["evt_txstall"] = int(ex["stall_tx"])
             o["evt_rxstall"] = int(ex["stall_rx"] or (commit and ex["drop_rx"]))
 
         # ---- edge ----
-        # pins (pio_pin_latch)
+        # pins (pio_pin_latch): pins outside PIN_EN hold their park levels
         if restart:
             self.out, self.dir = self.park_val, self.park_en
         else:
             for p in range(8):
                 b = 1 << p
+                if not self.pin_en & b:
+                    self.out = (self.out & ~b) | (self.park_val & b)
+                    self.dir = (self.dir & ~b) | (self.park_en & b)
+                    continue
                 ssw = bool(ss_we & self.pin_en & b)
                 pww = bool(pw_we & self.pin_en & b)
                 if ssw and not c["side_pindir"]:
@@ -256,8 +260,9 @@ class SmRef:
                 elif pww and pw_dir:
                     self.dir = (self.dir & ~b) | (pw_val & b)
 
-        # FIFOs (pio_fifo_pair): counts judged at the start of the cycle
-        if restart and (c["fjoin_tx"], c["fjoin_rx"]) != (self.join_tx, self.join_rx):
+        # FIFOs (pio_fifo_pair): counts judged at the start of the cycle;
+        # every RESTART flushes both and latches the join setting
+        if restart:
             self.tx.q, self.rx.q = [], []
             self.join_tx, self.join_rx = c["fjoin_tx"], c["fjoin_rx"]
             self._set_depths()
@@ -289,8 +294,10 @@ class SmRef:
         # state
         if fault:
             self.state = FAULTED
+            self.fault_cause = FAULT_PAGE if page_bad else FAULT_RESERVED
         elif self.state == FAULTED:
-            self.state = STOPPED if clear_fault else FAULTED
+            if clear_fault:
+                self.state, self.fault_cause = STOPPED, FAULT_NONE
         else:
             self.state = RUNNING if enable else STOPPED
 
@@ -300,38 +307,31 @@ class SmRef:
             self.x = self.y = self.isr = self.osr = 0
             self.isr_cnt, self.osr_cnt = 0, 32
             self.delay = 0
-            self.latch, self.pend, self.host = 0, False, False
             self.crc = self.poly = 0
+            self.in_last = 0
             self.stalled = self.idle = False
             return o
 
         if commit:
-            for k in ("x", "y", "isr", "osr", "isr_cnt", "osr_cnt", "crc", "poly"):
+            for k in ("x", "y", "isr", "osr", "isr_cnt", "osr_cnt", "crc", "poly", "in_last"):
                 setattr(self, k, ex[k])
 
-        if commit and not host_go:
-            self.delay = 0 if ex["no_delay"] else ex["delay"]
+        if commit:
+            self.delay = ex["delay"]
         elif sm_cycle and self.delay:
             self.delay -= 1
 
-        if exec_pulse and stopped:
-            self.latch, self.pend, self.host = exec_instr & M32, True, True
-        elif commit and ex["exec"] is not None:
-            self.latch, self.pend, self.host = ex["exec"], True, False
-        elif self.host:
-            self.pend, self.host = False, False
-        elif commit and use_latch:
-            self.pend = False
-
-        if sm_cycle and issue:
+        if issue:
             self.stalled = ex["stall"]
-            self.idle = ex["stall"] and ex["stall_tx"]
+            self.idle = ex["stall"] and self.last["pc"] == c["idle_pc"]
         return o
 
     # -- evaluate one instruction word --
-    def _execute(self, w, pins, tx_empty, rx_full, tx_head):
+    def _execute(self, w, page_bad, pins, tx_empty, rx_full, tx_head):
+        """Evaluate one word. r["reserved"] means the word faults: a reserved
+        encoding, or PC in a page outside PAGES."""
         c = self.cfg
-        r = {"reserved": is_reserved(w), "commit": False, "stall": False,
+        r = {"reserved": is_reserved(w) or page_bad, "commit": False, "stall": False,
              "stall_tx": False, "stall_rx": False}
 
         op, dss, args = (w >> 13) & 7, (w >> 8) & 31, w & 0xFF
@@ -350,9 +350,9 @@ class SmRef:
         x, y, isr, osr = self.x, self.y, self.isr, self.osr
         isr_cnt, osr_cnt = self.isr_cnt, self.osr_cnt
         crc_v, poly = self.crc, self.poly
+        in_last = self.in_last
         jump = None
-        exec_w = None
-        no_delay = pop = push_ = drop_rx = trig = False
+        pop = push_ = drop_rx = trig = False
         push_word = isr
         pw = (0, 0, 0)
 
@@ -397,6 +397,7 @@ class SmRef:
             else:
                 new = ((isr << n) | data) & M32
             cnt = min(isr_cnt + n, 32)
+            in_last = (new >> 31) & 1 if c["in_shiftdir"] else new & 1
             if c["autopush"] and cnt >= push_th:
                 if rx_full:
                     stall = stall_rx = True
@@ -431,8 +432,6 @@ class SmRef:
                     jump = page | (data & 31)
                 elif sd == O_ISR:
                     isr, isr_cnt = data, n
-                elif sd == O_EXEC:
-                    exec_w, no_delay = data & 0xFFFF, True
         elif op == 4:  # PUSH / PULL
             is_pull, if_flag, block = args >> 7, (args >> 6) & 1, (args >> 5) & 1
             if is_pull:
@@ -472,8 +471,6 @@ class SmRef:
                 y = v
             elif sd == M_PINDIRS:
                 pw = pins_write(v, c["out_base"], c["out_count"], 1)
-            elif sd == M_EXEC:
-                exec_w, no_delay = v & 0xFFFF, True
             elif sd == M_PC:
                 jump = page | (v & 31)
             elif sd == M_ISR:
@@ -484,9 +481,16 @@ class SmRef:
             sub = args >> 5
             if sub == E_CRC:
                 bsrc, norm = (args >> 3) & 3, (args >> 2) & 1
-                b = {B_OSR_LSB: osr & 1, B_OSR_MSB: osr >> 31,
-                     B_ISR_MSB: isr >> 31, B_ISR_LSB: isr & 1}[bsrc]
-                if norm:
+                # OSR sources: the bit the next OUT shifts, looking through a
+                # pending autopull (and stalling on an empty TX like the OUT)
+                refill = c["autopull"] and osr_cnt >= pull_th
+                nxt = tx_head if refill else osr
+                if bsrc != B_IN_LAST and refill and tx_empty:
+                    stall = stall_tx = True
+                b = {B_OSR_LSB: nxt & 1, B_OSR_MSB: nxt >> 31, B_IN_LAST: in_last}[bsrc]
+                if stall:
+                    pass
+                elif norm:
                     fb = (crc_v >> 31) ^ b
                     crc_v = ((crc_v << 1) & M32) ^ (poly if fb else 0)
                 else:
@@ -511,7 +515,7 @@ class SmRef:
 
         r.update(stall=stall, stall_tx=stall_tx, stall_rx=stall_rx, commit=not stall,
                  x=x, y=y, isr=isr, osr=osr, isr_cnt=isr_cnt, osr_cnt=osr_cnt,
-                 crc=crc_v, poly=poly, jump=jump, exec=exec_w, no_delay=no_delay,
+                 crc=crc_v, poly=poly, in_last=in_last, jump=jump,
                  pop=pop, push=push_, push_word=push_word, drop_rx=drop_rx, trig=trig,
                  pw=pw)
         return r

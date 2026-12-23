@@ -48,23 +48,24 @@ async def test_synchronous_reset(dut):
 
 
 @cocotb.test()
-async def test_write_enables_and_hold(dut):
+async def test_write_enables_and_park_outside_pin_en(dut):
     await reset(dut)
     await cycle(dut, (0, 0), (0xA5, 0), rst_n=1, pw_we=0xFF, pw_val=0xA5)
     await cycle(dut, (0xA5, 0), (0xA5, 0x5A), pw_dir=1, pw_val=0x5A)
 
-    # Only pins 0 and 7 accept writes. The other stored bits persist.
+    # Only pins 0 and 7 accept writes. Pins 1 to 6 take their park levels.
     await cycle(
-        dut, (0xA5, 0x5A), (0x24, 0xDB), pin_en=0x81,
+        dut, (0xA5, 0x5A), (0x3C, 0xE7), pin_en=0x81, park_val=0x3C, park_en=0x66,
         pw_we=0xC3, pw_val=0x02, pw_dir=0, ss_we=0xFF, ss_val=0xFF, ss_dir=1,
     )
-    await cycle(dut, (0x24, 0xDB), (0x24, 0xDB), pin_en=0, pw_val=0xFF, ss_val=0)
+    await cycle(dut, (0x3C, 0xE7), (0x3C, 0x66), pin_en=0, pw_val=0xFF, ss_val=0)
+    # Pins added to PIN_EN start at their park levels and then hold.
     await cycle(
-        dut, (0x24, 0xDB), (0x24, 0xDB), pin_en=0xFF,
+        dut, (0x3C, 0x66), (0x3C, 0x66), pin_en=0xFF,
         pw_we=0, pw_val=0, pw_dir=1, ss_we=0, ss_val=0xFF, ss_dir=0,
     )
     # A side-set-only update still commits.
-    await cycle(dut, (0x24, 0xDB), (0xA4, 0xDB), ss_we=0x80)
+    await cycle(dut, (0x3C, 0x66), (0xBC, 0x66), ss_we=0x80)
 
 
 @cocotb.test()
@@ -98,8 +99,9 @@ async def test_restart_loads_park_vectors(dut):
         dut, (0xFF, 0xFF), (0xA6, 0x59), restart_park=1,
         pin_en=0x81, park_val=0xA6, park_en=0x59, pw_val=0x81, ss_val=0,
     )
+    # Pins 0 and 7 (in PIN_EN) keep their values; pins 1 to 6 follow park.
     await cycle(
-        dut, (0xA6, 0x59), (0xA6, 0x59), restart_park=0,
+        dut, (0xA6, 0x59), (0xFE, 0x01), restart_park=0,
         park_val=0xFF, park_en=0, pw_we=0, ss_we=0,
     )
-    await cycle(dut, (0xA6, 0x59), (0x27, 0x59), pw_we=0xFF, pw_val=0x01)
+    await cycle(dut, (0xFE, 0x01), (0x7F, 0x01), pw_we=0xFF, pw_val=0x01)

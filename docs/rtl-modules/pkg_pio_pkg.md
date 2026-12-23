@@ -29,7 +29,11 @@ Shared constants, types and helper functions. Struct fields are listed MSB first
 
 `SM_STOPPED`=2'd0, `SM_RUNNING`=2'd1, `SM_FAULTED`=2'd3 (2'd2 unused).
 
-### execctrl_t (44 bits)
+### fault_cause_e (logic [1:0])
+
+Why the SM is FAULTED; read as STATUS[7:6]. `FAULT_NONE`=2'd0 (not faulted), `FAULT_RESERVED`=2'd1 (reserved encoding at PC), `FAULT_PAGE`=2'd2 (PC in a page outside the profile's PAGES); 2'd3 unused.
+
+### execctrl_t (45 bits)
 
 | Field | Width | Reset |
 | --- | --- | --- |
@@ -41,8 +45,9 @@ Shared constants, types and helper functions. Struct fields are listed MSB first
 | side_pindir | 1 | 0 |
 | status_sel | 1 | 0 (0 = TX level, 1 = RX level) |
 | status_n | 4 | 0 |
+| host16 | 1 | 0 (EXECCTRL2[7]: 16-bit host FIFO transfers) |
 
-### shiftctrl_t (17 bits)
+### shiftctrl_t (16 bits)
 
 | Field | Width | Reset |
 | --- | --- | --- |
@@ -54,7 +59,6 @@ Shared constants, types and helper functions. Struct fields are listed MSB first
 | out_shiftdir | 1 | 1 (right) |
 | fjoin_tx | 1 | 0 |
 | fjoin_rx | 1 | 0 |
-| host16 | 1 | 0 |
 
 ### pinctrl_t (23 bits)
 
@@ -68,11 +72,12 @@ Shared constants, types and helper functions. Struct fields are listed MSB first
 | sideset_count | 3 | 0 (0 to 5, includes enable bit) |
 | in_base | 3 | 0 |
 
-### profile_t (117 bits)
+### profile_t (126 bits)
 
 | Field | Type / width | Reset |
 | --- | --- | --- |
 | entry_pc | 9 | 0 |
+| idle_pc | 9 | 0 (STATUS.IDLE = stalled with PC == idle_pc) |
 | clkdiv_int | 16 | 1 (0 means 65,536) |
 | clkdiv_frac | 8 | 0 |
 | exec | execctrl_t | see above |
@@ -99,4 +104,4 @@ Shared constants, types and helper functions. Struct fields are listed MSB first
 | `rotl8` | `(logic [7:0] v, logic [2:0] base) -> logic [7:0]` | Rotate left by base (program-relative to absolute pins) |
 | `rotr8` | `(logic [7:0] v, logic [2:0] base) -> logic [7:0]` | Rotate right by base (absolute pins to program-relative) |
 | `range_mask8` | `(logic [2:0] base, logic [3:0] count) -> logic [7:0]` | `count` pins from `base`, wrapping modulo 8 |
-| `profile_reset` | `() -> profile_t` | RP2040-style reset values above |
+| `profile_reset` | `() -> profile_t` | Reset values above |

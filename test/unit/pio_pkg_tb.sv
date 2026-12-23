@@ -13,8 +13,8 @@ module pio_pkg_tb (
     output logic [7:0]  rotl,
     output logic [7:0]  rotr,
     output logic [7:0]  mask,
-    output logic [116:0] prof_rst,
-    input  logic [116:0] prof_in,
+    output logic [125:0] prof_rst,
+    input  logic [125:0] prof_in,
     input  logic [57:0]  fi_in
 );
 
@@ -59,6 +59,7 @@ module pio_pkg_tb (
 
   // ---- profile_t fields ----
   (* keep *) wire [8:0]  p_entry_pc            = prof.entry_pc;
+  (* keep *) wire [8:0]  p_idle_pc             = prof.idle_pc;
   (* keep *) wire [15:0] p_clkdiv_int          = prof.clkdiv_int;
   (* keep *) wire [7:0]  p_clkdiv_frac         = prof.clkdiv_frac;
   (* keep *) wire [15:0] p_exec_pages          = prof.exec.pages;
@@ -69,6 +70,7 @@ module pio_pkg_tb (
   (* keep *) wire        p_exec_side_pindir    = prof.exec.side_pindir;
   (* keep *) wire        p_exec_status_sel     = prof.exec.status_sel;
   (* keep *) wire [3:0]  p_exec_status_n       = prof.exec.status_n;
+  (* keep *) wire        p_exec_host16         = prof.exec.host16;
   (* keep *) wire        p_shift_autopush      = prof.shift.autopush;
   (* keep *) wire        p_shift_autopull      = prof.shift.autopull;
   (* keep *) wire [4:0]  p_shift_push_thresh   = prof.shift.push_thresh;
@@ -77,7 +79,6 @@ module pio_pkg_tb (
   (* keep *) wire        p_shift_out_shiftdir  = prof.shift.out_shiftdir;
   (* keep *) wire        p_shift_fjoin_tx      = prof.shift.fjoin_tx;
   (* keep *) wire        p_shift_fjoin_rx      = prof.shift.fjoin_rx;
-  (* keep *) wire        p_shift_host16        = prof.shift.host16;
   (* keep *) wire [2:0]  p_pins_out_base       = prof.pins.out_base;
   (* keep *) wire [3:0]  p_pins_out_count      = prof.pins.out_count;
   (* keep *) wire [2:0]  p_pins_set_base       = prof.pins.set_base;

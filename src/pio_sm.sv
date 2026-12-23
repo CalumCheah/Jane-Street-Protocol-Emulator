@@ -1,14 +1,15 @@
-// pio_sm: single-stage PIO-compatible core (ISA v4, docs/isa.md).
+// pio_sm: single-stage PIO-inspired core (ISA v4, docs/isa.md).
 // Interface reference: docs/rtl-modules/pio_sm.md
 //
 // One instruction per SM cycle, 1 + delay cycles each. The instruction
 // memory is a synchronous SRAM: fetch_addr is the next PC, registered by the
 // SRAM on the edge that ends this cycle, so the word for the next cycle is
-// ready without a bubble. Pin writes leave here as rotated 8-bit masks;
-// PIN_EN, park and pad logic live in pio_pin_latch and gpio_fabric.
+// ready without a bubble. The SRAM word goes straight into decode (there is
+// no EXEC latch). Pin writes leave here as rotated 8-bit masks; PIN_EN, park
+// and pad logic live in pio_pin_latch and gpio_fabric.
 //
 // Sections, in the order of one instruction's life:
-//   1 select, 2 decode, 3 side-set and delay split, 4 stall check,
+//   1 issue, 2 decode, 3 side-set and delay split, 4 stall check,
 //   5 execute, 6 next PC and fetch address, 7 state registers.
 
 `default_nettype none
@@ -20,8 +21,6 @@ module pio_sm (
     input  wire               enable,
     input  wire               restart_pulse,
     input  wire               clear_fault_pulse,
-    input  wire               exec_pulse,
-    input  wire [31:0]        exec_instr,
     input  pio_pkg::profile_t cfg,
     output wire [8:0]         pc,
     output wire [8:0]         fetch_addr,
@@ -43,6 +42,7 @@ module pio_sm (
     output wire               pw_dir,
     output wire               restart_park,
     output wire [1:0]         state,
+    output wire [1:0]         fault_cause,
     output wire               running,
     output wire               stalled,
     output wire               idle,
@@ -53,34 +53,27 @@ module pio_sm (
 
   // ---- Architectural state (registered in section 7) ----
   logic [1:0]  state_q;
+  logic [1:0]  fault_cause_q;  // pio_pkg::fault_cause_e
   logic [8:0]  pc_q;
   logic [31:0] x_q, y_q, isr_q, osr_q;
   logic [5:0]  isr_cnt_q;      // bits shifted in, 0 to 32
   logic [5:0]  osr_cnt_q;      // bits shifted out, 0 to 32 (32 = exhausted)
   logic [8:0]  delay_q;        // delay cycles left
-  logic [31:0] exec_q;         // EXEC latch: OUT/MOV EXEC or host INSTR word
-  logic        exec_pend_q;    // exec_q runs instead of instr
-  logic        exec_host_q;    // exec_q came from host INSTR (runs once)
   logic [31:0] crc_q, poly_q;  // EXT CRC unit
+  logic        in_last_q;      // last bit IN shifted in (CRC bit source 10)
   logic        stalled_q, idle_q;
 
   wire is_running = (state_q == pio_pkg::SM_RUNNING);
-  wire is_stopped = (state_q == pio_pkg::SM_STOPPED);
 
   // ===========================================================================
-  // 1. Select: the EXEC latch, else the SRAM word read on the previous edge.
+  // 1. Issue: the SRAM word read on the previous edge runs on an SM cycle
+  //    while RUNNING, once its predecessor's delay has run out.
   // ===========================================================================
   // An SM cycle while running; RESTART wins and executes nothing.
-  wire sm_cycle = is_running & sm_en & ~restart_pulse;
-  // Host INSTR runs once, on the cycle after exec_pulse, while STOPPED,
-  // ignoring the divider and its own delay.
-  wire host_go  = exec_pend_q & exec_host_q & is_stopped & ~restart_pulse;
+  wire        sm_cycle = is_running & sm_en & ~restart_pulse;
   // An instruction is evaluated this cycle (delay cycles evaluate nothing).
-  wire issue    = (sm_cycle & (delay_q == 9'd0)) | host_go;
-
-  // A host word never runs as a running EXEC word; it is dropped instead.
-  wire        use_latch = exec_pend_q & (~exec_host_q | host_go);
-  wire [31:0] word      = use_latch ? exec_q : instr;
+  wire        issue    = sm_cycle & (delay_q == 9'd0);
+  wire [31:0] word     = instr;
 
   // ===========================================================================
   // 2. Decode: names match docs/isa.md. No other section indexes `word`.
@@ -108,6 +101,16 @@ module pio_sm (
   wire        crc_dir  = word[2];                         // 0 reflected, 1 normal
   wire        reserved = isa_pkg::is_reserved(word);
 
+  // Page guard: PC in a page outside the profile's PAGES faults like a
+  // reserved word. PC and PAGES are both flops, so this is ready long before
+  // the SRAM data and adds only an OR to the fault term.
+  // (PAGES goes through a plain wire: Icarus 12 rejects a variable index
+  // into a struct member.)
+  wire [15:0] pages    = cfg.exec.pages;
+  wire [3:0]  pc_page  = pc_q[8:5];
+  wire        page_bad = ~pages[pc_page];
+  wire        bad      = reserved | page_bad;
+
   // ===========================================================================
   // 3. Side-set and delay split (sideset_count 0 to 5, includes the enable bit)
   // ===========================================================================
@@ -120,8 +123,8 @@ module pio_sm (
   wire [4:0] ss_data  = (ss_opt ? {1'b0, dss[3:0]} : dss) >> dly_bits;
 
   // Side-set applies whenever an instruction is evaluated, stalled or not,
-  // except on a reserved word.
-  wire ss_apply = issue & ~reserved & ss_valid;
+  // except on a faulting word.
+  wire ss_apply = issue & ~bad & ss_valid;
   assign ss_we  = ss_apply ? pio_pkg::range_mask8(cfg.pins.sideset_base, {1'b0, ss_width}) : 8'd0;
   assign ss_val = pio_pkg::rotl8({3'd0, ss_data}, cfg.pins.sideset_base);
   assign ss_dir = cfg.exec.side_pindir;
@@ -141,7 +144,8 @@ module pio_sm (
   wire [7:0]  pins_rel = pio_pkg::rotr8(pins_in, cfg.pins.in_base);
   wire [31:0] in_pins  = {24'd0, pins_rel};
 
-  // WAIT: the selected pin, wrapping modulo 8.
+  // WAIT: the selected pin. GPIO and PIN indexes are 0 to 7 (8 to 31 are
+  // reserved); JMPPIN wraps modulo 8.
   wire [2:0] jmp_pin   = cfg.exec.jmp_pin;
   wire [2:0] widx_gpio = wait_idx[2:0];
   wire [2:0] widx_jpin = jmp_pin + {1'b0, wait_idx[1:0]};
@@ -173,15 +177,21 @@ module pio_sm (
   wire push_noop = if_flag & (isr_cnt_q < push_th);
   wire pull_noop = (if_flag | cfg.shift.autopull) & ~osr_exhausted;
 
+  // EXT CRC from an OSR bit reads the bit the next OUT will shift. When
+  // autopull would refill first, that bit comes from the TX head, and the
+  // CRC stalls on an empty TX exactly as the OUT would.
+  wire crc_from_osr = (ext_sub == isa_pkg::EXT_CRC) & ~crc_bsrc[1];
+
   logic stall_wait, stall_tx, stall_rx;
   always_comb begin
     stall_wait = 1'b0;
-    stall_tx   = 1'b0;   // stalled on empty TX (PULL or autopull)
+    stall_tx   = 1'b0;   // stalled on empty TX (PULL, autopull, CRC lookahead)
     stall_rx   = 1'b0;   // stalled on full RX (PUSH or autopush)
     case (op)
       isa_pkg::OP_WAIT:     stall_wait = (wait_bit != wait_pol);
       isa_pkg::OP_IN:       stall_rx   = autopush_go & rx_full;
       isa_pkg::OP_OUT:      stall_tx   = autopull_go & tx_empty;
+      isa_pkg::OP_EXT:      stall_tx   = crc_from_osr & autopull_go & tx_empty;
       isa_pkg::OP_PUSHPULL: begin
         if (is_pull) stall_tx = block & ~pull_noop & tx_empty;
         else         stall_rx = block & ~push_noop & rx_full;
@@ -189,11 +199,11 @@ module pio_sm (
       default: ;
     endcase
   end
-  wire stall = ~reserved & (stall_wait | stall_tx | stall_rx);
+  wire stall = ~bad & (stall_wait | stall_tx | stall_rx);
 
   // The instruction completes this cycle and its effects commit.
-  wire commit = issue & ~reserved & ~stall;
-  wire fault  = issue & reserved;
+  wire commit = issue & ~bad & ~stall;
+  wire fault  = issue & bad;
 
   // ===========================================================================
   // 5. Execute
@@ -216,6 +226,8 @@ module pio_sm (
   wire [31:0] in_bits  = in_src & cnt_mask;
   wire [31:0] isr_in   = cfg.shift.in_shiftdir ? ((isr_q >> bitcount) | (in_bits << cnt_inv))
                                                : ((isr_q << bitcount) | in_bits);
+  // The bit at the ISR's shift-in end after this IN, kept through autopush.
+  wire        in_last  = cfg.shift.in_shiftdir ? isr_in[31] : isr_in[0];
 
   // OUT: shift from the OSR, or from the TX head when autopull refills.
   wire [31:0] osr_src   = autopull_go ? tx_head : osr_q;
@@ -268,8 +280,8 @@ module pio_sm (
     endcase
   end
 
-  // EXT CRC bit and step.
-  wire [3:0] crc_bits = {isr_q[0], isr_q[31], osr_q[31], osr_q[0]};  // by crc_bsrc
+  // EXT CRC bit and step. OSR sources look through a pending autopull.
+  wire [3:0] crc_bits = {1'b0, in_last_q, osr_src[31], osr_src[0]};  // by crc_bsrc (11 reserved)
   wire       crc_b    = crc_bits[crc_bsrc];
   wire       crc_fb   = (crc_dir ? crc_q[31] : crc_q[0]) ^ crc_b;
   wire [31:0] crc_step = (crc_dir ? (crc_q << 1) : (crc_q >> 1)) ^ (crc_fb ? poly_q : 32'd0);
@@ -284,16 +296,13 @@ module pio_sm (
   wire [7:0] mov_pval   = pio_pkg::rotl8(mov_res[7:0], cfg.pins.out_base);
   wire [7:0] set_pval   = pio_pkg::rotl8(set_data[7:0], cfg.pins.set_base);
   wire [31:0] set_word  = {19'd0, set_data};
-  wire [31:0] out_xword = {16'd0, out_data[15:0]};
-  wire [31:0] mov_xword = {16'd0, mov_res[15:0]};
 
   // Effects of a committed instruction. Defaults hold everything.
-  logic [31:0] x_d, y_d, isr_d, osr_d, crc_d, poly_d, xq_word;
+  logic [31:0] x_d, y_d, isr_d, osr_d, crc_d, poly_d;
   logic [5:0]  isr_cnt_d, osr_cnt_d;
+  logic        in_last_d;
   logic        jump;           // PC <- jump_pc
   logic [8:0]  jump_pc;
-  logic        exec_set;       // load the EXEC latch with xq_word
-  logic        no_delay;       // OUT/MOV EXEC ignore their own delay
   logic        pop, push, drop_rx, trig;
   logic [31:0] push_word;
   logic [7:0]  p_we, p_val;
@@ -306,13 +315,11 @@ module pio_sm (
     osr_d     = osr_q;
     isr_cnt_d = isr_cnt_q;
     osr_cnt_d = osr_cnt_q;
+    in_last_d = in_last_q;
     crc_d     = crc_q;
     poly_d    = poly_q;
     jump      = 1'b0;
     jump_pc   = jmp_target;
-    exec_set  = 1'b0;
-    xq_word   = 32'd0;
-    no_delay  = 1'b0;
     pop       = 1'b0;
     push      = 1'b0;
     drop_rx   = 1'b0;   // non-blocking PUSH to a full RX: word lost
@@ -332,6 +339,7 @@ module pio_sm (
       isa_pkg::OP_WAIT: ;  // completes when the pin matches
 
       isa_pkg::OP_IN: begin
+        in_last_d = in_last;
         if (autopush_go) begin
           push      = 1'b1;
           push_word = isr_in;
@@ -367,12 +375,7 @@ module pio_sm (
             isr_d     = out_data;
             isr_cnt_d = bitcount;
           end
-          isa_pkg::OUT_EXEC: begin
-            exec_set = 1'b1;
-            xq_word  = out_xword;
-            no_delay = 1'b1;
-          end
-          default: ;  // NULL
+          default: ;  // NULL (111 reserved)
         endcase
       end
 
@@ -409,11 +412,6 @@ module pio_sm (
             p_val = mov_pval;
             p_dir = 1'b1;
           end
-          isa_pkg::MOV_DST_EXEC: begin
-            exec_set = 1'b1;
-            xq_word  = mov_xword;
-            no_delay = 1'b1;
-          end
           isa_pkg::MOV_DST_PC: begin
             jump    = 1'b1;
             jump_pc = mov_pc;
@@ -422,10 +420,11 @@ module pio_sm (
             isr_d     = mov_res;
             isr_cnt_d = 6'd0;
           end
-          default: begin  // MOV_DST_OSR
+          isa_pkg::MOV_DST_OSR: begin
             osr_d     = mov_res;
             osr_cnt_d = 6'd0;
           end
+          default: ;  // 100 reserved
         endcase
       end
 
@@ -467,23 +466,21 @@ module pio_sm (
   assign rx_wdata = push_word;
   assign fi_trig_pulse = commit & trig;
 
-  // FDEBUG events, for running SM cycles only (a host INSTR that would
-  // stall has no effect).
-  assign evt_txstall = sm_cycle & issue & stall_tx & ~reserved;
-  assign evt_rxstall = sm_cycle & issue & ~reserved & (stall_rx | (commit & drop_rx));
+  // FDEBUG events.
+  assign evt_txstall = issue & ~bad & stall_tx;
+  assign evt_rxstall = issue & ~bad & (stall_rx | (commit & drop_rx));
 
   // ===========================================================================
   // 6. Next PC and fetch address
   // ===========================================================================
-  // Words from the EXEC latch never advance the PC; they only jump.
   wire [8:0] pc_seq   = (pc_q == cfg.exec.wrap_top) ? cfg.exec.wrap_bottom : pc_q + 9'd1;
   wire [8:0] entry_pc = cfg.entry_pc;
   logic [8:0] pc_d;
   always_comb begin
-    if (restart_pulse)                pc_d = entry_pc;
-    else if (commit & jump)           pc_d = jump_pc;
-    else if (commit & ~use_latch)     pc_d = pc_seq;
-    else                              pc_d = pc_q;
+    if (restart_pulse)      pc_d = entry_pc;
+    else if (commit & jump) pc_d = jump_pc;
+    else if (commit)        pc_d = pc_seq;
+    else                    pc_d = pc_q;
   end
   assign fetch_addr = pc_d;
 
@@ -492,49 +489,51 @@ module pio_sm (
   // ===========================================================================
   always_ff @(posedge clk) begin
     if (!rst_n) begin
-      state_q     <= pio_pkg::SM_STOPPED;
-      pc_q        <= 9'd0;
-      x_q         <= 32'd0;
-      y_q         <= 32'd0;
-      isr_q       <= 32'd0;
-      osr_q       <= 32'd0;
-      isr_cnt_q   <= 6'd0;
-      osr_cnt_q   <= 6'd32;
-      delay_q     <= 9'd0;
-      exec_q      <= 32'd0;
-      exec_pend_q <= 1'b0;
-      exec_host_q <= 1'b0;
-      crc_q       <= 32'd0;
-      poly_q      <= 32'd0;
-      stalled_q   <= 1'b0;
-      idle_q      <= 1'b0;
+      state_q       <= pio_pkg::SM_STOPPED;
+      fault_cause_q <= pio_pkg::FAULT_NONE;
+      pc_q          <= 9'd0;
+      x_q           <= 32'd0;
+      y_q           <= 32'd0;
+      isr_q         <= 32'd0;
+      osr_q         <= 32'd0;
+      isr_cnt_q     <= 6'd0;
+      osr_cnt_q     <= 6'd32;
+      delay_q       <= 9'd0;
+      crc_q         <= 32'd0;
+      poly_q        <= 32'd0;
+      in_last_q     <= 1'b0;
+      stalled_q     <= 1'b0;
+      idle_q        <= 1'b0;
     end else begin
       // State: a fault wins; FAULTED leaves only through CLEAR; RESTART does
-      // not change the state.
-      if (fault)
-        state_q <= pio_pkg::SM_FAULTED;
-      else if (state_q == pio_pkg::SM_FAULTED)
-        state_q <= clear_fault_pulse ? pio_pkg::SM_STOPPED : pio_pkg::SM_FAULTED;
-      else
+      // not change the state. The cause is kept while FAULTED.
+      if (fault) begin
+        state_q       <= pio_pkg::SM_FAULTED;
+        fault_cause_q <= page_bad ? pio_pkg::FAULT_PAGE : pio_pkg::FAULT_RESERVED;
+      end else if (state_q == pio_pkg::SM_FAULTED) begin
+        if (clear_fault_pulse) begin
+          state_q       <= pio_pkg::SM_STOPPED;
+          fault_cause_q <= pio_pkg::FAULT_NONE;
+        end
+      end else begin
         state_q <= enable ? pio_pkg::SM_RUNNING : pio_pkg::SM_STOPPED;
+      end
 
       pc_q <= pc_d;
 
       if (restart_pulse) begin
-        x_q         <= 32'd0;
-        y_q         <= 32'd0;
-        isr_q       <= 32'd0;
-        osr_q       <= 32'd0;
-        isr_cnt_q   <= 6'd0;
-        osr_cnt_q   <= 6'd32;    // OSR starts exhausted, as on RP2040/RP2350
-        delay_q     <= 9'd0;
-        exec_q      <= 32'd0;
-        exec_pend_q <= 1'b0;
-        exec_host_q <= 1'b0;
-        crc_q       <= 32'd0;
-        poly_q      <= 32'd0;
-        stalled_q   <= 1'b0;
-        idle_q      <= 1'b0;
+        x_q       <= 32'd0;
+        y_q       <= 32'd0;
+        isr_q     <= 32'd0;
+        osr_q     <= 32'd0;
+        isr_cnt_q <= 6'd0;
+        osr_cnt_q <= 6'd32;    // OSR starts exhausted
+        delay_q   <= 9'd0;
+        crc_q     <= 32'd0;
+        poly_q    <= 32'd0;
+        in_last_q <= 1'b0;
+        stalled_q <= 1'b0;
+        idle_q    <= 1'b0;
       end else begin
         if (commit) begin
           x_q       <= x_d;
@@ -545,35 +544,20 @@ module pio_sm (
           osr_cnt_q <= osr_cnt_d;
           crc_q     <= crc_d;
           poly_q    <= poly_d;
+          in_last_q <= in_last_d;
         end
 
         // Delay: loaded when an instruction completes, counted per SM cycle.
-        if (commit & ~host_go)
-          delay_q <= no_delay ? 9'd0 : delay;
+        if (commit)
+          delay_q <= delay;
         else if (sm_cycle & (delay_q != 9'd0))
           delay_q <= delay_q - 9'd1;
 
-        // EXEC latch. A host word runs (or is dropped) once; a latched word
-        // clears when it completes, unless it loads the latch again.
-        if (exec_pulse & is_stopped) begin
-          exec_q      <= exec_instr;
-          exec_pend_q <= 1'b1;
-          exec_host_q <= 1'b1;
-        end else if (commit & exec_set) begin
-          exec_q      <= xq_word;
-          exec_pend_q <= 1'b1;
-          exec_host_q <= 1'b0;
-        end else if (exec_host_q) begin
-          exec_pend_q <= 1'b0;     // host word: ran, faulted or dropped
-          exec_host_q <= 1'b0;
-        end else if (commit & use_latch) begin
-          exec_pend_q <= 1'b0;     // a faulting latched word stays, like PC
-        end
-
-        // Status, from running SM cycles that evaluate an instruction.
-        if (sm_cycle & issue) begin
+        // Status, from SM cycles that evaluate an instruction. IDLE: stalled
+        // at the program's idle point (profile IDLE_PC).
+        if (issue) begin
           stalled_q <= stall;
-          idle_q    <= stall & stall_tx;
+          idle_q    <= stall & (pc_q == cfg.idle_pc);
         end
       end
     end
@@ -581,6 +565,7 @@ module pio_sm (
 
   assign pc           = pc_q;
   assign state        = state_q;
+  assign fault_cause  = fault_cause_q;
   assign running      = is_running;
   assign stalled      = stalled_q;
   assign idle         = idle_q;

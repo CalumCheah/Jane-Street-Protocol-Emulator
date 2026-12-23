@@ -26,13 +26,16 @@ class SmBench:
 
     def __init__(self, dut, cfg=None, pin_en=0xFF, park_en=0x00, park_val=0x00):
         self.dut = dut
-        self.cfg = dict(PROFILE_RESET, **(cfg or {}))
+        # Benches allow every page unless a test narrows PAGES.
+        self.cfg = dict(PROFILE_RESET, pages=0xFFFF)
+        self.cfg.update(cfg or {})
         self.model = SmRef(self.cfg)
         self.model.pin_en, self.model.park_en, self.model.park_val = pin_en, park_en, park_val
         self.pin_en, self.park_en, self.park_val = pin_en, park_en, park_val
         self.enable = 0
         self.pins = 0
         self.cycles = 0
+        self.rx_log = []      # every word the bench popped from RX
         self.dbg = False
 
     async def start(self, program=None):
@@ -41,8 +44,7 @@ class SmBench:
         so no instruction is ever read from an unwritten (X) SRAM word."""
         d = self.dut
         for name in ("host_own", "host_we", "host_re", "host_addr", "host_wdata", "enable",
-                     "restart_pulse", "clear_fault_pulse", "exec_pulse", "exec_instr",
-                     "pins_in", "txf_push", "txf_wdata", "rxf_pop"):
+                     "restart_pulse", "clear_fault_pulse", "pins_in", "txf_push", "txf_wdata", "rxf_pop"):
             getattr(d, name).value = 0
         d.cfg_bits.value = pack_profile(self.cfg)
         d.pin_en.value, d.park_en.value, d.park_val.value = self.pin_en, self.park_en, self.park_val
@@ -69,7 +71,7 @@ class SmBench:
         self.model.cfg = self.cfg
         self.dut.cfg_bits.value = pack_profile(self.cfg)
 
-    async def step(self, restart=0, clear_fault=0, exec_instr=None, txf=None, rxf_pop=0,
+    async def step(self, restart=0, clear_fault=0, txf=None, rxf_pop=0,
                    host_write=None, host_read=None, pins=None):
         """One cycle. Call with the clock low (after a falling edge)."""
         d, m = self.dut, self.model
@@ -79,11 +81,10 @@ class SmBench:
             assert not m.tx.full(), "bench: TX push while the model says full"
         if rxf_pop:
             assert not m.rx.empty(), "bench: RX pop while the model says empty"
+            self.rx_log.append(m.rx.q[0])
         d.enable.value = self.enable
         d.restart_pulse.value = restart
         d.clear_fault_pulse.value = clear_fault
-        d.exec_pulse.value = int(exec_instr is not None)
-        d.exec_instr.value = exec_instr or 0
         d.pins_in.value = self.pins
         d.txf_push.value = int(txf is not None)
         d.txf_wdata.value = txf or 0
@@ -97,7 +98,6 @@ class SmBench:
         d.host_wdata.value = host_write[1] if hw else 0
 
         o = m.cycle(enable=self.enable, restart=restart, clear_fault=clear_fault,
-                    exec_pulse=int(exec_instr is not None), exec_instr=exec_instr or 0,
                     pins=self.pins, txf_push=int(txf is not None), txf_wdata=txf or 0,
                     rxf_pop=rxf_pop)
         if hw:
@@ -106,7 +106,7 @@ class SmBench:
         await Timer(1, unit="ns")
         last = m.last
         tag = (f"cycle {self.cycles} (pc {last['pc']:#05x} word {last['word']:#010x} "
-               f"issue {int(last['issue'])} latch {int(last['latch'])} state {last['state']} "
+               f"issue {int(last['issue'])} state {last['state']} "
                f"isr_cnt {last['isr_cnt']} osr_cnt {last['osr_cnt']} rx {last['rx']} "
                f"tx {last['tx']})")
         got = {"fetch_addr": int(d.fetch_addr.value), "tx_pop": int(d.tx_pop.value),
@@ -131,7 +131,8 @@ class SmBench:
 
     def check(self, tag):
         d, m = self.dut, self.model
-        want = {"pc": m.pc, "state": m.state, "out_q": m.out, "dir_q": m.dir,
+        want = {"pc": m.pc, "state": m.state, "fault_cause": m.fault_cause,
+                "out_q": m.out, "dir_q": m.dir,
                 "tx_level": len(m.tx.q), "rx_level": len(m.rx.q),
                 "txf_full": int(m.tx.full()), "rxf_empty": int(m.rx.empty()),
                 "stalled": int(m.stalled), "idle": int(m.idle),
@@ -141,7 +142,7 @@ class SmBench:
         if self.dbg:
             want.update(dbg_x=m.x, dbg_y=m.y, dbg_isr=m.isr, dbg_osr=m.osr,
                         dbg_isr_cnt=m.isr_cnt, dbg_osr_cnt=m.osr_cnt, dbg_delay=m.delay,
-                        dbg_crc=m.crc, dbg_poly=m.poly)
+                        dbg_crc=m.crc, dbg_poly=m.poly, dbg_in_last=m.in_last)
         for k, v in want.items():
             g = int(getattr(d, k).value)
             assert g == v, f"{tag}: {k} = {g:#x}, model {v:#x}"
@@ -425,73 +426,174 @@ async def test_mov_status_and_ops(dut):
                   mov(R.M_Y, R.MS_PINS, R.MOP_REV), mov(R.M_ISR, R.MS_Y, R.MOP_INV), push(),
                   jmp(R.J_ALWAYS, 6)])
     await b.start(prog)
+    # RESTART flushes the FIFOs, so preload TX between RESTART and ENABLE.
+    b.set_cfg(entry_pc=0)
+    await b.step(restart=1)
     await b.step(txf=1)
     await b.step(txf=2)
-    await b.go(entry=0)
+    b.enable = 1
+    await b.step()
     await b.run(8, pins=0b1011_0000)
     want_y = R.rev32(R.rotr8(0b1011_0000, 3))
     assert b.model.rx.q == [0, ~want_y & 0xFFFFFFFF]
 
 
 # ---------------------------------------------------------------------------
-# EXEC and host INSTR
+# Removed EXEC forms, page guard, fault cause
 # ---------------------------------------------------------------------------
 @cocotb.test()
-async def test_out_and_mov_exec(dut):
-    """OUT EXEC and MOV EXEC run the word next SM cycle with its own delay; PC does not advance."""
+async def test_exec_forms_fault(dut):
+    """OUT dst 111 and MOV dst 100 (EXEC on RP2040) are reserved and fault."""
     start_clock(dut)
-    b = SmBench(dut, cfg={"clkdiv_int": 2})
-    # The TX word carries two instructions: OUT EXEC runs the low half,
-    # MOV EXEC, OSR then runs the high half (a JMP over SET Y, 6).
-    prog = at(0x40, [pull(), out(R.O_EXEC, 16, dss=7), set_(R.S_Y, 4),
-                     mov(R.M_EXEC, R.MS_OSR), set_(R.S_Y, 6), jmp(R.J_ALWAYS, 5)])
-    await b.start(prog)
-    await b.step(txf=set_(R.S_X, 3, dss=2) | (jmp(R.J_ALWAYS, 5) << 16))
-    await b.go(entry=0x40)
-    pcs = []
-    for _ in range(30):
+    for w in (out(7, 16), mov(4, R.MS_X)):
+        b = SmBench(dut, cfg={"sideset_count": 1})
+        await b.start(at(0x40, [set_(R.S_X, 3, dss=0x10), w, set_(R.S_X, 9)]))
+        await b.go(entry=0x40)
         await b.step()
-        pcs.append(b.model.pc)
-    assert b.model.x == 3 and b.model.y == 4 and b.model.pc == 0x45
-    # The executed SET (delay 2) did not advance PC: 0x42 ran after it.
-    assert 0x42 in pcs and 0x43 in pcs
+        o = await b.step()
+        assert b.model.state == R.FAULTED and b.model.pc == 0x41 and b.model.x == 3
+        assert o["ss_we"] == 0
+        assert int(dut.fault_cause.value) == R.FAULT_RESERVED
 
 
 @cocotb.test()
-async def test_host_instr(dut):
-    """Host INSTR while STOPPED: runs next cycle, no delay, no divider; a stall does nothing."""
+async def test_page_guard(dut):
+    """Running off the end of the last page in PAGES faults on the first word
+    of the next page, with cause FAULT_PAGE; CLEAR resets the cause."""
     start_clock(dut)
-    b = SmBench(dut, cfg={"clkdiv_int": 50})
-    prog = at(0, [set_(R.S_Y, 1), jmp(R.J_ALWAYS, 0)])
-    prog.update(at(0x135, [set_(R.S_Y, 2), jmp(R.J_ALWAYS, 0x15)]))
+    b = SmBench(dut, cfg={"pages": 0b0100})                 # page 2 only
+    prog = at(0x5E, [set_(R.S_X, 1), set_(R.S_Y, 2)])       # 0x60 is page 3
+    prog[0x60] = set_(R.S_X, 7)                             # legal, but not in PAGES
     await b.start(prog)
-    await b.step(exec_instr=set_(R.S_X, 9, dss=31))
-    await b.step()
-    assert b.model.x == 9 and b.model.delay == 0 and b.model.pc == 0
-    await b.step(exec_instr=wait(1, R.W_GPIO, 0))  # would stall: no effect
-    await b.run(3)
-    assert not b.model.pend
-    await b.step(exec_instr=jmp(R.J_ALWAYS, 0x15, pg=9))   # 32-bit word: far jump
-    await b.step()
-    assert b.model.pc == 0x135
-    b.enable = 1
-    await b.run(3)
-    assert b.model.y == 2
-    # reserved host word faults the SM
+    await b.go(entry=0x5E)
+    await b.run(2)
+    assert b.model.pc == 0x60 and b.model.state == R.RUNNING
+    o = await b.step()
+    assert b.model.state == R.FAULTED and b.model.pc == 0x60 and b.model.x == 1
+    assert o["ss_we"] == 0 and o["pw_we"] == 0
+    assert int(dut.fault_cause.value) == R.FAULT_PAGE
     b.enable = 0
-    await b.run(2)
-    await b.step(exec_instr=word_reserved())
-    await b.step()
-    assert b.model.state == R.FAULTED
-    await b.step(exec_instr=set_(R.S_X, 1))        # ignored while FAULTED
-    await b.run(2)
-    assert b.model.x == 9
     await b.step(clear_fault=1)
-    assert b.model.state == R.STOPPED
+    assert b.model.state == R.STOPPED and int(dut.fault_cause.value) == R.FAULT_NONE
+    # Adding page 3 lets the same word run on resume.
+    b.set_cfg(pages=0b1100)
+    b.enable = 1
+    await b.run(2)
+    assert b.model.x == 7
 
 
-def word_reserved():
-    return ext(4)  # EXT sub-op 100
+# ---------------------------------------------------------------------------
+# IDLE_PC, FIFO flush on RESTART
+# ---------------------------------------------------------------------------
+@cocotb.test()
+async def test_idle_pc(dut):
+    """IDLE is set only while stalled at IDLE_PC: not on a WAIT elsewhere, not
+    on an autopull OUT that runs dry mid-frame."""
+    start_clock(dut)
+    b = SmBench(dut, cfg={"idle_pc": 0x22, "autopull": 1, "pull_thresh": 8})
+    prog = at(0x20, [wait(1, R.W_GPIO, 0), set_(R.S_X, 1), pull(), out(R.O_X, 8),
+                     out(R.O_X, 8), jmp(R.J_ALWAYS, 2)])
+    await b.start(prog)
+    await b.go(entry=0x20)
+    await b.run(3, pins=0)
+    assert b.model.stalled and not b.model.idle             # WAIT at 0x20
+    await b.run(3, pins=1)                                  # WAIT, SET, PULL stalls
+    assert b.model.pc == 0x22 and b.model.stalled and b.model.idle
+    await b.step(txf=0x1234)                                # PULL still stalls this cycle
+    await b.run(6)                                          # PULL, OUT, then the 2nd OUT runs dry
+    assert b.model.pc == 0x24 and b.model.stalled and not b.model.idle, \
+        "an autopull stall mid-frame is not IDLE"
+
+
+@cocotb.test()
+async def test_restart_flushes_fifos(dut):
+    """Every RESTART empties both FIFOs. To preload TX: RESTART, fill, ENABLE."""
+    start_clock(dut)
+    b = SmBench(dut)
+    await b.start(at(0, [pull(), mov(R.M_ISR, R.MS_OSR), push(), jmp(R.J_ALWAYS, 0)]))
+    await b.step(txf=11)
+    await b.step(txf=12)
+    assert len(b.model.tx.q) == 2
+    await b.step(restart=1)                                 # CTRL {RESTART}, stays stopped
+    assert int(dut.tx_level.value) == 0 and b.model.state == R.STOPPED
+    await b.step(txf=21)
+    await b.step(txf=22)
+    b.enable = 1
+    await b.step()                                          # CTRL {ENABLE}
+    for _ in range(20):
+        await b.step()
+    assert b.model.rx.q == [21, 22]
+    await b.step(restart=1)                                 # running: RX flushed too
+    assert int(dut.rx_level.value) == 0
+
+
+# ---------------------------------------------------------------------------
+# EXT CRC across autopull / autopush boundaries
+# ---------------------------------------------------------------------------
+@cocotb.test()
+async def test_crc_lookahead_autopull(dut):
+    """CRC from the OSR reads the bit the next OUT shifts, even when that OUT
+    will autopull a new word, and stalls on an empty TX like the OUT."""
+    start_clock(dut)
+    rng = random.Random(5)
+    for out_dir, bsrc in ((1, R.B_OSR_LSB), (0, R.B_OSR_MSB)):
+        b = SmBench(dut, cfg={"autopull": 1, "pull_thresh": 0, "out_shiftdir": out_dir})
+        await b.start(at(0, [
+            set_(R.S_X, 0), set_(R.S_Y, 1), ext(R.E_CRCLD),  # CRC = 0, POLY = 1
+            set_(R.S_X, 31),
+            crc(bsrc, 0),                                    # 4
+            out(R.O_NULL, 1),
+            jmp(R.J_X_DEC, 4),
+            ext(R.E_CRCRD), mov(R.M_ISR, R.MS_X), push(),
+            jmp(R.J_ALWAYS, 0)]))
+        await b.go(entry=0)
+        words = [rng.getrandbits(32) for _ in range(6)] + [0x80000001, 0x00000001]
+        feed, stalls = list(words), 0
+        for _ in range(3000):
+            m = b.model
+            # First half: feed a word only once the CRC at the word boundary
+            # is stalled on the empty TX. Second half: keep TX full, so the
+            # CRC looks ahead at a word already waiting.
+            first_half = len(feed) > len(words) // 2
+            ready = (m.stalled and m.pc == 4) if first_half else True
+            give = feed and not m.tx.full() and ready
+            o = await b.step(txf=feed.pop(0) if give else None, rxf_pop=int(not m.rx.empty()))
+            stalls += o["evt_txstall"] and m.last["pc"] == 4
+            if len(b.rx_log) == len(words):
+                break
+        assert b.rx_log == [bin(w).count("1") & 1 for w in words], (out_dir, b.rx_log)
+        assert stalls, "the CRC never stalled on an empty TX at a word boundary"
+
+
+@cocotb.test()
+async def test_crc_in_last_autopush(dut):
+    """CRC source IN_LAST still sees the bit an IN shifted in when that IN
+    autopushed (and cleared) the ISR."""
+    start_clock(dut)
+    rng = random.Random(9)
+    for in_dir in (1, 0):
+        b = SmBench(dut, cfg={"autopush": 1, "push_thresh": 8, "in_shiftdir": in_dir})
+        await b.start(at(0, [
+            pull(),                                          # 0: next byte
+            set_(R.S_X, 0), set_(R.S_Y, 1), ext(R.E_CRCLD),
+            set_(R.S_X, 7),
+            out(R.O_Y, 1),                                   # 5
+            in_(R.I_Y, 1),                                   # 8th bit autopushes
+            crc(R.B_IN_LAST, 0),
+            jmp(R.J_X_DEC, 5),
+            ext(R.E_CRCRD), mov(R.M_ISR, R.MS_X), push(),
+            jmp(R.J_ALWAYS, 0)]))
+        await b.go(entry=0)
+        data = [0x80, 0x01, 0xFF, 0x7F] + [rng.getrandbits(8) for _ in range(6)]
+        feed = list(data)
+        for _ in range(3000):
+            m = b.model
+            await b.step(txf=feed.pop(0) if feed and not m.tx.full() else None,
+                         rxf_pop=int(not m.rx.empty()))
+            if len(b.rx_log) == 2 * len(data):
+                break
+        parity = b.rx_log[1::2]
+        assert parity == [bin(v).count("1") & 1 for v in data], (in_dir, parity)
 
 
 # ---------------------------------------------------------------------------
@@ -517,6 +619,8 @@ async def test_reserved_words_fault(dut):
         o = await b.step()
         assert b.model.state == R.FAULTED and b.model.pc == entry
         assert o["ss_we"] == 0 and o["pw_we"] == 0
+        assert int(dut.fault_cause.value) == R.FAULT_RESERVED
+        b.enable = 0                     # register_map clears CTRL.ENABLE on a fault
         await b.run(2)
         await b.step(clear_fault=1)
         assert b.model.state == R.STOPPED
@@ -659,8 +763,11 @@ def rand_cfg(rng):
         "push_thresh": rng.randrange(32), "pull_thresh": rng.randrange(32),
         "in_shiftdir": rng.randrange(2), "out_shiftdir": rng.randrange(2),
         "fjoin_tx": int(rng.random() < 0.2), "fjoin_rx": int(rng.random() < 0.2),
-        "out_base": rng.randrange(8), "out_count": rng.randrange(10),
-        "set_base": rng.randrange(8), "set_count": rng.randrange(10),
+        "out_base": rng.randrange(8), "out_count": rng.randrange(9),
+        "set_base": rng.randrange(8), "set_count": rng.randrange(9),
+        "idle_pc": rng.randrange(512),
+        # Mostly every page; sometimes a random set, so the page guard fires.
+        "pages": 0xFFFF if rng.random() < 0.7 else rng.getrandbits(16),
         "sideset_base": rng.randrange(8), "sideset_count": ss, "in_base": rng.randrange(8),
     }
 
@@ -683,15 +790,15 @@ async def random_run(dut, seed, cycles):
         r = rng.random()
         if m.state == R.FAULTED:
             faults += 1
+            b.enable = 0                 # register_map clears CTRL.ENABLE on a fault
             kw["clear_fault"] = 1
-        elif m.state == R.STOPPED and b.enable and rng.random() < 0.5:
-            kw["restart"] = 1            # leave a re-fault loop after CLEAR
+        elif m.state == R.STOPPED and not b.enable and rng.random() < 0.05:
+            b.enable = 1                 # CTRL {ENABLE}, usually with RESTART
+            kw["restart"] = int(rng.random() < 0.8)
         elif r < 0.004:
             b.enable ^= 1
         elif r < 0.006:
             kw["restart"] = 1
-        elif r < 0.012 and m.state == R.STOPPED:
-            kw["exec_instr"] = rand_word(rng) if rng.random() < 0.9 else rng.getrandbits(32)
         try:
             await b.step(**kw)
         except AssertionError:

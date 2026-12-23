@@ -46,4 +46,5 @@ The only module that drives `uio`. Per pin, each stage can only restrict or modi
 ## Notes
 
 - Timing fallback: if the PC-to-pad path misses 60 MHz, add a register between stage 4 and the pad register. All outputs then move one cycle later together.
-- Formal: no open-drain pin ever driven high; no pin outside PIN_EN ever driven; not running implies park levels.
+- Formal: no open-drain pin ever driven high; no pin outside PIN_EN ever driven; not running implies park levels. The pad register lags its inputs by one cycle, so state the PIN_EN and open-drain properties against the values registered with the pad (`pin_en` and `od_mask` delayed one cycle), not against the current register values: a PIN_EN write is seen at the pads one cycle later.
+- SYNC_BYPASS is only for inputs that change in step with our own outputs (for example SPI MISO clocked by our SCK). On an asynchronous input, a first stage that has not settled feeds many flops at once (WAIT and JMP PIN, the stall and next-PC logic, the injector's edge detector), which can leave the SM in a state no single input value explains, not just a sample one cycle early. Document this for users of PINCFG.

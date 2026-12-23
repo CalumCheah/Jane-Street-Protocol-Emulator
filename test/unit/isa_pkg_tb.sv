@@ -108,13 +108,11 @@ module isa_pkg_tb (
   (* keep *) wire [2:0] k_OUT_PINDIRS = isa_pkg::OUT_PINDIRS;
   (* keep *) wire [2:0] k_OUT_PC      = isa_pkg::OUT_PC;
   (* keep *) wire [2:0] k_OUT_ISR     = isa_pkg::OUT_ISR;
-  (* keep *) wire [2:0] k_OUT_EXEC    = isa_pkg::OUT_EXEC;
 
   (* keep *) wire [2:0] k_MOV_DST_PINS    = isa_pkg::MOV_DST_PINS;
   (* keep *) wire [2:0] k_MOV_DST_X       = isa_pkg::MOV_DST_X;
   (* keep *) wire [2:0] k_MOV_DST_Y       = isa_pkg::MOV_DST_Y;
   (* keep *) wire [2:0] k_MOV_DST_PINDIRS = isa_pkg::MOV_DST_PINDIRS;
-  (* keep *) wire [2:0] k_MOV_DST_EXEC    = isa_pkg::MOV_DST_EXEC;
   (* keep *) wire [2:0] k_MOV_DST_PC      = isa_pkg::MOV_DST_PC;
   (* keep *) wire [2:0] k_MOV_DST_ISR     = isa_pkg::MOV_DST_ISR;
   (* keep *) wire [2:0] k_MOV_DST_OSR     = isa_pkg::MOV_DST_OSR;
@@ -138,8 +136,7 @@ module isa_pkg_tb (
 
   (* keep *) wire [1:0] k_BSRC_OSR_LSB = isa_pkg::BSRC_OSR_LSB;
   (* keep *) wire [1:0] k_BSRC_OSR_MSB = isa_pkg::BSRC_OSR_MSB;
-  (* keep *) wire [1:0] k_BSRC_ISR_MSB = isa_pkg::BSRC_ISR_MSB;
-  (* keep *) wire [1:0] k_BSRC_ISR_LSB = isa_pkg::BSRC_ISR_LSB;
+  (* keep *) wire [1:0] k_BSRC_IN_LAST = isa_pkg::BSRC_IN_LAST;
 
   (* keep *) wire [2:0] k_SET_PINS    = isa_pkg::SET_PINS;
   (* keep *) wire [2:0] k_SET_X       = isa_pkg::SET_X;

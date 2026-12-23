@@ -9,13 +9,13 @@ import cocotb
 from cocotb.triggers import Timer
 
 EXECCTRL = [("pages", 16), ("wrap_bottom", 9), ("wrap_top", 9), ("jmp_pin", 3),
-            ("side_en", 1), ("side_pindir", 1), ("status_sel", 1), ("status_n", 4)]
+            ("side_en", 1), ("side_pindir", 1), ("status_sel", 1), ("status_n", 4),
+            ("host16", 1)]
 SHIFTCTRL = [("autopush", 1), ("autopull", 1), ("push_thresh", 5), ("pull_thresh", 5),
-             ("in_shiftdir", 1), ("out_shiftdir", 1), ("fjoin_tx", 1), ("fjoin_rx", 1),
-             ("host16", 1)]
+             ("in_shiftdir", 1), ("out_shiftdir", 1), ("fjoin_tx", 1), ("fjoin_rx", 1)]
 PINCTRL = [("out_base", 3), ("out_count", 4), ("set_base", 3), ("set_count", 4),
            ("sideset_base", 3), ("sideset_count", 3), ("in_base", 3)]
-PROFILE = [("entry_pc", 9), ("clkdiv_int", 16), ("clkdiv_frac", 8),
+PROFILE = [("entry_pc", 9), ("idle_pc", 9), ("clkdiv_int", 16), ("clkdiv_frac", 8),
            ("exec", EXECCTRL), ("shift", SHIFTCTRL), ("pins", PINCTRL)]
 FI_CFG = [("trig_src", 1), ("target", 3), ("trigger", 3), ("edge_rising", 1), ("mode", 2),
           ("count", 16), ("delay", 16), ("width", 16)]
@@ -70,11 +70,11 @@ async def test_constants(dut):
 @cocotb.test()
 async def test_struct_widths(dut):
     await Timer(1, unit="ns")  # let continuous assigns settle
-    want = {"sm_state_e": 2, "execctrl_t": 44, "shiftctrl_t": 17, "pinctrl_t": 23,
-            "profile_t": 117, "fi_cfg_t": 58}
+    want = {"sm_state_e": 2, "execctrl_t": 45, "shiftctrl_t": 16, "pinctrl_t": 23,
+            "profile_t": 126, "fi_cfg_t": 58}
     # Cross-check the doc tables against the totals the doc states.
-    assert width(EXECCTRL) == 44 and width(SHIFTCTRL) == 17 and width(PINCTRL) == 23
-    assert width(PROFILE) == 117 and width(FI_CFG) == 58
+    assert width(EXECCTRL) == 45 and width(SHIFTCTRL) == 16 and width(PINCTRL) == 23
+    assert width(PROFILE) == 126 and width(FI_CFG) == 58
     for name, w in want.items():
         got = int(getattr(dut, f"w_{name}").value)
         assert got == w, f"$bits({name}) = {got}, expected {w}"

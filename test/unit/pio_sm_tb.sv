@@ -10,7 +10,7 @@
 module pio_sm_tb (
     input  wire         clk,
     input  wire         rst_n,
-    input  wire [116:0] cfg_bits,
+    input  wire [125:0] cfg_bits,
     // host side of IMEM
     input  wire         host_own,
     input  wire         host_we,
@@ -22,8 +22,6 @@ module pio_sm_tb (
     input  wire         enable,
     input  wire         restart_pulse,
     input  wire         clear_fault_pulse,
-    input  wire         exec_pulse,
-    input  wire [31:0]  exec_instr,
     input  wire [7:0]   pins_in,
     // host side of the FIFOs
     input  wire         txf_push,
@@ -44,6 +42,7 @@ module pio_sm_tb (
     output wire [8:0]   pc,
     output wire [8:0]   fetch_addr,
     output wire [1:0]   state,
+    output wire [1:0]   fault_cause,
     output wire         running,
     output wire         stalled,
     output wire         idle,
@@ -66,6 +65,7 @@ module pio_sm_tb (
     output wire [8:0]   dbg_delay,
     output wire [31:0]  dbg_crc,
     output wire [31:0]  dbg_poly,
+    output wire         dbg_in_last,
     output wire [31:0]  dbg_word,
     output wire         dbg_issue
 );
@@ -100,7 +100,6 @@ module pio_sm_tb (
       .clk(clk), .rst_n(rst_n),
       .sm_en(sm_en), .enable(enable), .restart_pulse(restart_pulse),
       .clear_fault_pulse(clear_fault_pulse),
-      .exec_pulse(exec_pulse), .exec_instr(exec_instr),
       .cfg(cfg),
       .pc(pc), .fetch_addr(fetch_addr), .instr(imem_data),
       .pins_in(pins_in),
@@ -110,7 +109,7 @@ module pio_sm_tb (
       .ss_we(ss_we), .ss_val(ss_val), .ss_dir(ss_dir),
       .pw_we(pw_we), .pw_val(pw_val), .pw_dir(pw_dir),
       .restart_park(restart_park),
-      .state(state), .running(running), .stalled(stalled), .idle(idle),
+      .state(state), .fault_cause(fault_cause), .running(running), .stalled(stalled), .idle(idle),
       .evt_txstall(evt_txstall), .evt_rxstall(evt_rxstall),
       .fi_trig_pulse(fi_trig_pulse)
   );
@@ -147,6 +146,7 @@ module pio_sm_tb (
   assign dbg_delay   = u_core.delay_q;
   assign dbg_crc     = u_core.crc_q;
   assign dbg_poly    = u_core.poly_q;
+  assign dbg_in_last = u_core.in_last_q;
   assign dbg_word    = u_core.word;
   assign dbg_issue   = u_core.issue;
 `else
@@ -160,6 +160,7 @@ module pio_sm_tb (
   assign dbg_delay   = 9'd0;
   assign dbg_crc     = 32'd0;
   assign dbg_poly    = 32'd0;
+  assign dbg_in_last = 1'b0;
   assign dbg_word    = 32'd0;
   assign dbg_issue   = 1'b0;
 `endif

@@ -9,6 +9,12 @@ tags: [synchronizer, metastability, cdc, input, bypass]
 
 Two-flop synchronizer for one asynchronous input bit. Both stages are outputs so `gpio_fabric` can bypass the second stage per pin (SYNC_BYPASS).
 
+## Parameters
+
+| Name | Default | Meaning |
+| --- | --- | --- |
+| `RESET_VAL` | 1'b0 | Value of both stages in reset: the input's idle level, so leaving reset shows no edge. 0 for pins, SCK and MOSI; 1 for the active-low host CS_n |
+
 ## Ports
 
 | Port | Dir | Width | Peer | Description |
@@ -19,6 +25,6 @@ Two-flop synchronizer for one asynchronous input bit. Both stages are outputs so
 
 ## Notes
 
-- Flops reset to 0, marked `(* keep *)`, kept adjacent; no logic between stages.
-- Reset exception: both flops use `rst_n` as an asynchronous clear. A synchronous reset would put a gate in front of stage 2's D input and cut into the time stage 1 has to settle. `rst_n` comes from `reset_sync`, so its release is already synchronous.
+- Flops reset to `RESET_VAL`, marked `(* keep *)`, kept adjacent; no logic between stages.
+- Reset exception: both flops take `RESET_VAL` asynchronously from `rst_n` (a clear, or a set when `RESET_VAL` is 1). A synchronous reset would put a gate in front of stage 2's D input and cut into the time stage 1 has to settle. `rst_n` comes from `reset_sync`, so its release is already synchronous.
 - Latency: an edge at the pad is seen on `q2` after 2 to 3 edges, on `q1` after 1 to 2.

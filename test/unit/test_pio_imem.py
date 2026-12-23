@@ -212,12 +212,20 @@ async def test_loaded_word0_restarts_load(dut):
 
 
 @cocotb.test()
-async def test_loaded_only_cleared_by_reset(dut):
+async def test_loaded_cleared_by_reload_or_reset(dut):
+    """A patch to another word keeps LOADED; a reload from word 0 clears it
+    until it completes; reset clears everything."""
     m = await new_imem(dut)
     await load_page(m, 0)
-    await m.write(5, 0)                         # partial rewrite
+    await load_page(m, 2)
+    await m.write(5, 0)                         # patch one word of page 0
     await m.cycle(load_abort=1)
-    assert m.loaded() == 1
+    assert m.loaded() == 0b101
+    await load_page(m, 2, order=range(10))      # reload of page 2 stops part way
+    await m.cycle(load_abort=1)
+    assert m.loaded() == 0b001, "a cut reload left the page marked LOADED"
+    await load_page(m, 2)
+    assert m.loaded() == 0b101
     dut.rst_n.value = 0
     await m.cycle()
     dut.rst_n.value = 1

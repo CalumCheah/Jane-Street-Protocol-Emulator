@@ -5,16 +5,21 @@
 // (SYNC_BYPASS). Latency: an edge at d is seen on q1 after 1 to 2 clk edges
 // and on q2 after 2 to 3.
 //
-// Reset exception: these two flops use rst_n as an asynchronous clear, not a
+// RESET_VAL is the idle level of the input, so leaving reset shows no edge:
+// 0 for pins, SCK and MOSI; 1 for the active-low host CS_n.
+//
+// Reset exception: these two flops use rst_n asynchronously, not as a
 // synchronous reset like the rest of the design. A synchronous reset would put
 // a gate in front of stage 2's D input, cutting into the time a metastable
-// stage 1 has to settle; the flop's own clear pin keeps the path between the
+// stage 1 has to settle; the flop's own clear or set pin keeps the path between the
 // stages a bare wire. rst_n comes from reset_sync, so its release is already
 // synchronous to clk.
 
 `default_nettype none
 
-module sync_2ff (
+module sync_2ff #(
+    parameter [0:0] RESET_VAL = 1'b0  // both stages in reset
+) (
     input  wire clk,
     input  wire rst_n,  // from reset_sync, active low
     input  wire d,      // asynchronous input
@@ -27,8 +32,8 @@ module sync_2ff (
 
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      q1_q <= 1'b0;
-      q2_q <= 1'b0;
+      q1_q <= RESET_VAL;
+      q2_q <= RESET_VAL;
     end else begin
       q1_q <= d;
       q2_q <= q1_q;

@@ -34,6 +34,8 @@ def ref_is_reserved(w: int) -> bool:
             return True
         if sub == 0b000 and a & 0b11:                 # CRC [1:0] must be 0
             return True
+        if sub == 0b000 and (a >> 3) & 0b11 == 0b11:  # CRC bit source 11
+            return True
         if sub in (0b001, 0b010, 0b011) and args:     # CRCLD, CRCRD, FITRIG
             return True
     if op == WAIT:
@@ -44,13 +46,19 @@ def ref_is_reserved(w: int) -> bool:
             return True
         if src == 0b00 and idx >= 8:                  # GPIO index 8 to 31
             return True
+        if src == 0b01 and idx >= 8:                  # PIN index 8 to 31
+            return True
     if op == IN and (a >> 5) in (0b100, 0b101):
+        return True
+    if op == OUT and (a >> 5) == 0b111:               # was OUT EXEC
+        return True
+    if op == MOV and (a >> 5) == 0b100:               # was MOV EXEC
         return True
     if op == MOV and ((a >> 3) & 0b11 == 0b11 or a & 0b111 == 0b100):
         return True
     if op == SET and (a >> 5) not in (0b000, 0b001, 0b010, 0b100):
         return True
-    if op == PUSHPULL and a & 0x1F:                   # includes RP2350 RX-FIFO forms
+    if op == PUSHPULL and a & 0x1F:                   # [4:0] must be 0
         return True
     return False
 
@@ -76,14 +84,14 @@ EXPECTED_LITERALS = {
     "IN_PINS": 0b000, "IN_X": 0b001, "IN_Y": 0b010, "IN_NULL": 0b011,
     "IN_ISR": 0b110, "IN_OSR": 0b111,
     "OUT_PINS": 0b000, "OUT_X": 0b001, "OUT_Y": 0b010, "OUT_NULL": 0b011,
-    "OUT_PINDIRS": 0b100, "OUT_PC": 0b101, "OUT_ISR": 0b110, "OUT_EXEC": 0b111,
+    "OUT_PINDIRS": 0b100, "OUT_PC": 0b101, "OUT_ISR": 0b110,
     "MOV_DST_PINS": 0b000, "MOV_DST_X": 0b001, "MOV_DST_Y": 0b010, "MOV_DST_PINDIRS": 0b011,
-    "MOV_DST_EXEC": 0b100, "MOV_DST_PC": 0b101, "MOV_DST_ISR": 0b110, "MOV_DST_OSR": 0b111,
+    "MOV_DST_PC": 0b101, "MOV_DST_ISR": 0b110, "MOV_DST_OSR": 0b111,
     "MOV_OP_NONE": 0b00, "MOV_OP_INVERT": 0b01, "MOV_OP_REVERSE": 0b10,
     "MOV_SRC_PINS": 0b000, "MOV_SRC_X": 0b001, "MOV_SRC_Y": 0b010, "MOV_SRC_NULL": 0b011,
     "MOV_SRC_STATUS": 0b101, "MOV_SRC_ISR": 0b110, "MOV_SRC_OSR": 0b111,
     "EXT_CRC": 0b000, "EXT_CRCLD": 0b001, "EXT_CRCRD": 0b010, "EXT_FITRIG": 0b011,
-    "BSRC_OSR_LSB": 0b00, "BSRC_OSR_MSB": 0b01, "BSRC_ISR_MSB": 0b10, "BSRC_ISR_LSB": 0b11,
+    "BSRC_OSR_LSB": 0b00, "BSRC_OSR_MSB": 0b01, "BSRC_IN_LAST": 0b10,
     "SET_PINS": 0b000, "SET_X": 0b001, "SET_Y": 0b010, "SET_PINDIRS": 0b100,
 }
 
@@ -200,7 +208,8 @@ async def test_reserved_examples(dut):
         (0x01002020, True, "wait with OPX 1"),
         (0x000FA001, False, "mov with DLYHI 15"),
         (0x0000C000, False, "crc osr_lsb, refl"),
-        (0x0000C01C, False, "crc isr_lsb, norm"),
+        (0x0000C014, False, "crc in_last, norm"),
+        (0x0000C01C, True, "crc bit source 11"),
         (0x0000C001, True, "crc with bit 0 set"),
         (0x0000C020, False, "crcld"),
         (0x0000C021, True, "crcld with bit 0 set"),
@@ -211,10 +220,16 @@ async def test_reserved_examples(dut):
         (0x0000C0E0, True, "ext sub 111"),
         (0x00002007, False, "wait 0 gpio 7"),
         (0x00002008, True, "wait 0 gpio 8"),
-        (0x0000203F, False, "wait 0 pin 31"),
+        (0x00002027, False, "wait 0 pin 7"),
+        (0x00002028, True, "wait 0 pin 8"),
+        (0x0000203F, True, "wait 0 pin 31"),
         (0x00002040, True, "wait src 10"),
         (0x000020E3, False, "wait 1 jmppin + 3"),
         (0x00002064, True, "wait jmppin idx 4"),
+        (0x000060C0, False, "out isr, 32"),
+        (0x000060E0, True, "out dst 111 (was exec)"),
+        (0x0000A0A1, False, "mov pc, x"),
+        (0x0000A081, True, "mov dst 100 (was exec)"),
         (0x00004080, True, "in src 100"),
         (0x000040A0, True, "in src 101"),
         (0x00008020, False, "push block"),

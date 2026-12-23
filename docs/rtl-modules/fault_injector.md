@@ -16,7 +16,7 @@ Ported from the old plan, Section 6, with "owner" read as "the SM, if the pin is
 | Port | Dir | Width | Peer | Description |
 | --- | --- | --- | --- | --- |
 | `cfg` | in | fi_cfg_t | register_map.fi_cfg | Uses trig_src, trigger, edge_rising, count, delay, width |
-| `ext_trig_pulse` | in | 1 (pulse) | pio_unit.fi_trig_pulse | FITRIG event; counted instead of pin edges when `cfg.trig_src` = 1 |
+| `ext_trig_pulse` | in | 1 (pulse) | pio_unit.fi_trig_pulse | FITRIG event; counted instead of pin edges when `cfg.trig_src` = 1. Registered here before it is counted |
 | `arm_pulse` | in | 1 | register_map.fi_arm_pulse | Arm |
 | `cancel_pulse` | in | 1 | register_map.fi_cancel_pulse | Cancel (wins over arm) |
 | `pins_in` | in | 8 | gpio_fabric.pins_in | Synchronized pins; our own and external edges both count |
@@ -29,3 +29,4 @@ Ported from the old plan, Section 6, with "owner" read as "the SM, if the pin is
 ## Notes
 
 - Disturbance starts DELAY + 3 cycles after one of our own edges; 2 to 3 (rarely 4) after an external edge.
+- FITRIG latency, which the model follows: `ext_trig_pulse` is high in the SM cycle that commits the FITRIG and comes straight from decode of the SRAM word, so the injector registers it first and counts the registered pulse. The disturbance therefore reaches the pads DELAY + 1 system cycles after the FITRIG's commit edge (the edge where the FITRIG's own side-set and pin writes land). Registering keeps FITRIG off the SRAM-to-pad critical path.

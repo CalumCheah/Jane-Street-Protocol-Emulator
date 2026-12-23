@@ -78,9 +78,11 @@ module pio_imem #(
   assign host_rdata = mem_rdata;
 
   // ---- LOADED tracking ----
-  // A write to word 0 of a page starts a load; in-order writes continue it;
-  // any other write or load_abort ends it; an in-order write to word 31
-  // sets LOADED for that page. Only reset clears LOADED.
+  // A write to word 0 of a page starts a load and clears that page's LOADED
+  // bit; in-order writes continue it; any other write or load_abort ends it;
+  // an in-order write to word 31 sets LOADED for that page. So a reload that
+  // stops part way leaves the page marked not loaded. Otherwise only reset
+  // clears LOADED; a write to another word of a loaded page (a patch) keeps it.
   logic [PAGES-1:0] loaded_q;
   logic             loading_q;
   logic [PW-1:0]    page_q;   // page being loaded
@@ -98,6 +100,7 @@ module pio_imem #(
       next_q    <= 5'd0;
     end else if (mem_we) begin
       if (w_word == 5'd0) begin
+        loaded_q[w_page] <= 1'b0;
         loading_q <= 1'b1;
         page_q    <= w_page;
         next_q    <= 5'd1;

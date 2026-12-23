@@ -9,7 +9,7 @@ tags: [fifo, tx, rx, join, synchronous fifo, level]
 ---
 # pio_fifo_pair
 
-TX (host to SM) and RX (SM to host) FIFOs sharing one pool of 2 x FIFO_DEPTH 32-bit entries, so joining gives one direction the whole pool. Both sides are in the `clk` domain (synchronous FIFO). Join setting is latched on RESTART; both FIFOs are flushed when it changes.
+TX (host to SM) and RX (SM to host) FIFOs sharing one pool of 2 x FIFO_DEPTH 32-bit entries, so joining gives one direction the whole pool. Both sides are in the `clk` domain (synchronous FIFO). Every RESTART latches the join setting and flushes both FIFOs, so every run starts with empty FIFOs: no word from the previous protocol reaches the next one. To preload TX, the host writes CTRL {RESTART}, then TXF, then CTRL {ENABLE}.
 
 ## Parameters
 
@@ -23,7 +23,7 @@ TX (host to SM) and RX (SM to host) FIFOs sharing one pool of 2 x FIFO_DEPTH 32-
 | --- | --- | --- | --- | --- |
 | `join_tx` | in | 1 | cfg.shift.fjoin_tx | TX takes the whole pool; RX depth 0 |
 | `join_rx` | in | 1 | cfg.shift.fjoin_rx | RX takes the whole pool; TX depth 0. With `join_tx` too, both FIFOs have depth 0 |
-| `restart_pulse` | in | 1 | pio_unit.restart_pulse | Latch join setting |
+| `restart_pulse` | in | 1 | pio_unit.restart_pulse | Latch join setting and flush both FIFOs |
 | `clear_tx` | in | 1 (pulse) | pio_unit.fifo_clear_tx | Empty TX |
 | `clear_rx` | in | 1 (pulse) | pio_unit.fifo_clear_rx | Empty RX |
 | `host_push` | in | 1 | pio_unit.txf_push | TX write |
@@ -47,5 +47,5 @@ TX (host to SM) and RX (SM to host) FIFOs sharing one pool of 2 x FIFO_DEPTH 32-
 - Full with push and pop together: the pop succeeds, the push does not.
 - Empty with push and pop together: the push succeeds, the pop does not. No pass-through.
 - Otherwise push and pop in the same cycle both succeed.
-- A FIFO of depth 0 (the other one joined) reads as both full and empty, as on RP2040. With both join bits set, both FIFOs have depth 0.
-- `clear_tx`, `clear_rx` and the flush on a join change win over a push or pop in the same cycle.
+- A FIFO of depth 0 (the other one joined) reads as both full and empty. With both join bits set, both FIFOs have depth 0.
+- `clear_tx`, `clear_rx` and the RESTART flush win over a push or pop in the same cycle.

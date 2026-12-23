@@ -9,7 +9,7 @@ tags: [pins, out latch, dir latch, park, pin_en, side-set precedence]
 ---
 # pio_pin_latch
 
-OUT[7:0] and DIR[7:0] latches. Drops writes outside PIN_EN, lets side-set win over OUT/SET/MOV on the same pin and the same latch (confirm against the RP2350 datasheet, PIO chapter), and loads park levels on restart. Next values go to the fabric combinationally so pads change on the commit edge.
+OUT[7:0] and DIR[7:0] latches. Loads park levels on restart, holds pins outside PIN_EN at their park levels, and lets side-set win over OUT/SET/MOV on the same pin and the same latch (our decision). Next values go to the fabric combinationally so pads change on the commit edge.
 
 ## Ports
 
@@ -33,4 +33,5 @@ OUT[7:0] and DIR[7:0] latches. Drops writes outside PIN_EN, lets side-set win ov
 ## Notes
 
 - Reset: OUT and DIR 0 (all released).
+- Priority, highest first: reset; `restart_park` (DIR <- park_en, OUT <- park_val for all pins); for a pin outside PIN_EN, its park levels, every cycle (so its program writes are dropped, and a pin added to PIN_EN later starts at its park level rather than a stale value); side-set; OUT/SET/MOV.
 - Side-set and data writes to different latches (one DIR, one OUT) on the same pin both apply.

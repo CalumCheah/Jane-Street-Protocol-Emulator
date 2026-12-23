@@ -35,7 +35,7 @@ class Model:
         tx_pop = i["sm_pop"] and len(self.tx) > 0
         rx_push = i["sm_push"] and len(self.rx) < rx_d
         rx_pop = i["host_pop"] and len(self.rx) > 0
-        flush = i["restart_pulse"] and (i["join_tx"], i["join_rx"]) != (self.jtx, self.jrx)
+        flush = bool(i["restart_pulse"])
         if i["restart_pulse"]:
             self.jtx, self.jrx = i["join_tx"], i["join_rx"]
         if i["clear_tx"] or flush:
@@ -204,8 +204,8 @@ async def test_join_both(dut):
 
 @cocotb.test()
 async def test_join_latched_on_restart(dut):
-    """Changing the join inputs does nothing until RESTART; a change flushes
-    both FIFOs, a RESTART without a change keeps their contents."""
+    """Changing the join inputs does nothing until RESTART; every RESTART
+    flushes both FIFOs, whether or not the join setting changed."""
     b = await new_bench(dut)
     await b.push_tx(1, 2)
     await b.push_rx(3)
@@ -213,10 +213,14 @@ async def test_join_latched_on_restart(dut):
     await b.push_tx(4, 5, 6)                    # the 3rd push is refused (depth 4)
     assert int(dut.tx_level.value) == 4
     await b.cycle(join_tx=0)
-    await b.restart(0, 0)                       # no change: contents kept
-    assert int(dut.tx_level.value) == 4 and int(dut.rx_level.value) == 1
-    await b.restart(1, 0)                       # change: both flushed
+    await b.restart(0, 0)                       # no change: still flushed
     assert int(dut.tx_level.value) == 0 and int(dut.rx_level.value) == 0
+    await b.push_tx(7)
+    await b.push_rx(8)
+    await b.restart(1, 0)                       # change: flushed, TX joined to 8
+    assert int(dut.tx_level.value) == 0 and int(dut.rx_level.value) == 0
+    await b.push_tx(*range(9))                  # the 9th push is refused (depth 8)
+    assert int(dut.tx_level.value) == 8
     await b.restart(0, 0)
 
 

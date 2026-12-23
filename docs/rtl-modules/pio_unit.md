@@ -29,8 +29,6 @@ One complete state machine: divider, core, FIFOs, pin latches. No logic of its o
 | `enable` | in | 1 | register_map.sm_enable | CTRL.ENABLE |
 | `restart_pulse` | in | 1 | register_map.sm_restart_pulse | CTRL.RESTART |
 | `clear_fault_pulse` | in | 1 | register_map.sm_clear_fault_pulse | CLEAR[0] |
-| `exec_pulse` | in | 1 | register_map.sm_exec_pulse | Host INSTR |
-| `exec_instr` | in | 32 | register_map.sm_exec_instr | Host INSTR word |
 | `imem_addr` | out | 9 | pio_imem.sm_addr | pio_sm.fetch_addr |
 | `imem_data` | in | 32 | pio_imem.sm_rdata | Fetched word |
 | `pins_in` | in | 8 | gpio_fabric.pins_in | Synchronized pins |
@@ -45,9 +43,10 @@ One complete state machine: divider, core, FIFOs, pin latches. No logic of its o
 | `fifo_clear_tx` | in | 1 | register_map.fifo_clear_tx | Empty TX |
 | `fifo_clear_rx` | in | 1 | register_map.fifo_clear_rx | Empty RX |
 | `state` | out | 2 | register_map.sm_state, top | sm_state_e |
+| `fault_cause` | out | 2 | register_map.sm_fault_cause | fault_cause_e (STATUS[7:6]) |
 | `running` | out | 1 | fault_injector.sm_running, gpio_fabric.sm_running, top.uo_out[5] | state == RUNNING (registered) |
 | `stalled` | out | 1 | register_map.sm_stalled | Last SM cycle stalled |
-| `idle` | out | 1 | register_map.sm_idle, top.uo_out[4] | Stalled on PULL/autopull with TX empty |
+| `idle` | out | 1 | register_map.sm_idle, top.uo_out[4] | Stalled at the profile's IDLE_PC |
 | `pc` | out | 9 | register_map.sm_pc | Program counter |
 | `evt_txstall` | out | 1 (pulse) | register_map.evt_txstall | FDEBUG event |
 | `evt_rxstall` | out | 1 (pulse) | register_map.evt_rxstall | FDEBUG event |

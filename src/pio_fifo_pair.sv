@@ -4,11 +4,11 @@
 //
 // Pool layout: TX uses entries [0, FIFO_DEPTH), RX uses [FIFO_DEPTH, 2 x
 // FIFO_DEPTH). Joined, one direction gets the whole pool and the other has
-// depth 0, so it reads as both full and empty (as on RP2040). With both join
+// depth 0, so it reads as both full and empty. With both join
 // bits set, both FIFOs have depth 0.
 //
-// The join setting is latched on RESTART; both FIFOs are flushed when the
-// latched setting changes. clear_tx / clear_rx empty one FIFO.
+// Every RESTART latches the join setting and flushes both FIFOs, so every
+// run starts with empty FIFOs. clear_tx / clear_rx empty one FIFO.
 //
 // Transfer rules, judged on the count at the start of the cycle:
 //   push succeeds when count < depth, pop succeeds when count > 0.
@@ -27,7 +27,7 @@ module pio_fifo_pair #(
     // Configuration
     input  wire        join_tx,        // TX takes the whole pool; RX depth 0
     input  wire        join_rx,        // RX takes the whole pool; TX depth 0
-    input  wire        restart_pulse,  // latch join setting
+    input  wire        restart_pulse,  // latch join setting, flush both
     input  wire        clear_tx,       // empty TX
     input  wire        clear_rx,       // empty RX
     // Host side
@@ -63,7 +63,7 @@ module pio_fifo_pair #(
 
   // ---- Latched join setting ----
   logic jtx_q, jrx_q;
-  wire  flush = restart_pulse & ((join_tx != jtx_q) | (join_rx != jrx_q));
+  wire  flush = restart_pulse;
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin

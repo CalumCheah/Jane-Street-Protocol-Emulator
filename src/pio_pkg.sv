@@ -24,9 +24,16 @@ package pio_pkg;
     SM_FAULTED = 2'd3     // 2'd2 unused
   } sm_state_e;
 
+  // ---- Why the SM faulted (STATUS[7:6]) ----
+  typedef enum logic [1:0] {
+    FAULT_NONE     = 2'd0,
+    FAULT_RESERVED = 2'd1,  // reserved encoding at PC
+    FAULT_PAGE     = 2'd2   // PC in a page outside the profile's PAGES
+  } fault_cause_e;
+
   // ---- Profile registers ----
 
-  // 44 bits
+  // 45 bits
   typedef struct packed {
     logic [15:0] pages;        // pages the program uses
     logic [8:0]  wrap_bottom;
@@ -36,9 +43,10 @@ package pio_pkg;
     logic        side_pindir;
     logic        status_sel;   // 0 TX level, 1 RX level
     logic [3:0]  status_n;
+    logic        host16;       // EXECCTRL2[7]: 16-bit host FIFO transfers
   } execctrl_t;
 
-  // 17 bits
+  // 16 bits
   typedef struct packed {
     logic       autopush;
     logic       autopull;
@@ -48,7 +56,6 @@ package pio_pkg;
     logic       out_shiftdir; // 1 right
     logic       fjoin_tx;
     logic       fjoin_rx;
-    logic       host16;
   } shiftctrl_t;
 
   // 23 bits
@@ -62,9 +69,10 @@ package pio_pkg;
     logic [2:0] in_base;
   } pinctrl_t;
 
-  // 117 bits
+  // 126 bits
   typedef struct packed {
     logic [8:0]  entry_pc;
+    logic [8:0]  idle_pc;      // IDLE = stalled with PC == IDLE_PC
     logic [15:0] clkdiv_int;   // 0 means 65,536
     logic [7:0]  clkdiv_frac;
     execctrl_t   exec;
@@ -101,7 +109,8 @@ package pio_pkg;
   endfunction
 
   // `count` pins starting at `base`, wrapping modulo 8. Counts above 8
-  // select all 8 pins (there are only 8 to select).
+  // select all 8 pins (register_map refuses them; this keeps the function
+  // total).
   function automatic logic [7:0] range_mask8(input logic [2:0] base, input logic [3:0] count);
     logic [7:0] m;
     if (count >= 4'd8) m = 8'hFF;
@@ -109,7 +118,7 @@ package pio_pkg;
     range_mask8 = rotl8(m, base);
   endfunction
 
-  // RP2040-style profile reset values (see the tables in pkg_pio_pkg.md).
+  // Profile reset values (see the tables in pkg_pio_pkg.md).
   // Written as one concatenation in packed order: Yosys 0.33 cannot elaborate
   // a function that fills a struct-typed local by member assignment.
   // Call it from procedural code (always blocks), not from a continuous
@@ -117,16 +126,17 @@ package pio_pkg;
   function automatic profile_t profile_reset();
     profile_reset = {
       9'd0,       // entry_pc
+      9'd0,       // idle_pc
       16'd1,      // clkdiv_int
       8'd0,       // clkdiv_frac
       // exec: pages, wrap_bottom, wrap_top, jmp_pin,
-      //       side_en, side_pindir, status_sel, status_n
+      //       side_en, side_pindir, status_sel, status_n, host16
       16'h0001, 9'd0, 9'd511, 3'd0,
-      1'b0, 1'b0, 1'b0, 4'd0,
+      1'b0, 1'b0, 1'b0, 4'd0, 1'b0,
       // shift: autopush, autopull, push_thresh, pull_thresh, in_shiftdir,
-      //        out_shiftdir, fjoin_tx, fjoin_rx, host16
+      //        out_shiftdir, fjoin_tx, fjoin_rx
       1'b0, 1'b0, 5'd0, 5'd0, 1'b1,
-      1'b1, 1'b0, 1'b0, 1'b0,
+      1'b1, 1'b0, 1'b0,
       // pins: out_base, out_count, set_base, set_count, sideset_base,
       //       sideset_count, in_base
       3'd0, 4'd0, 3'd0, 4'd0, 3'd0,
