@@ -19,12 +19,6 @@ PROFILE = [("entry_pc", 9), ("clkdiv_int", 16), ("clkdiv_frac", 8),
            ("exec", EXECCTRL), ("shift", SHIFTCTRL), ("pins", PINCTRL)]
 FI_CFG = [("trig_src", 1), ("target", 3), ("trigger", 3), ("edge_rising", 1), ("mode", 2),
           ("count", 16), ("delay", 16), ("width", 16)]
-DEC = [("op", 3), ("reserved", 1), ("delay", 9), ("ss_valid", 1), ("ss_data", 5),
-       ("ss_width", 3), ("jmp_cond", 3), ("jmp_pg", 4), ("jmp_addr", 5), ("wait_pol", 1),
-       ("wait_src", 2), ("wait_idx", 5), ("sd", 3), ("bitcount", 6), ("is_pull", 1),
-       ("if_flag", 1), ("block", 1), ("mov_op", 2), ("mov_src", 3), ("set_data", 13),
-       ("ext_sub", 3), ("crc_bsrc", 2), ("crc_dir", 1)]
-
 # Non-zero profile reset values; every other field resets to 0.
 PROFILE_RESET = {"clkdiv_int": 1, "exec_pages": 0x0001, "exec_wrap_top": 511,
                  "shift_in_shiftdir": 1, "shift_out_shiftdir": 1}
@@ -77,7 +71,7 @@ async def test_constants(dut):
 async def test_struct_widths(dut):
     await Timer(1, unit="ns")  # let continuous assigns settle
     want = {"sm_state_e": 2, "execctrl_t": 44, "shiftctrl_t": 17, "pinctrl_t": 23,
-            "profile_t": 117, "fi_cfg_t": 58, "dec_t": width(DEC)}
+            "profile_t": 117, "fi_cfg_t": 58}
     # Cross-check the doc tables against the totals the doc states.
     assert width(EXECCTRL) == 44 and width(SHIFTCTRL) == 17 and width(PINCTRL) == 23
     assert width(PROFILE) == 117 and width(FI_CFG) == 58
@@ -110,11 +104,6 @@ async def test_profile_layout(dut):
 @cocotb.test()
 async def test_fi_cfg_layout(dut):
     await check_layout(dut, "fi_in", FI_CFG, "f_")
-
-
-@cocotb.test()
-async def test_dec_layout(dut):
-    await check_layout(dut, "dec_in", DEC, "d_")
 
 
 @cocotb.test()

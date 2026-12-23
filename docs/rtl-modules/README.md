@@ -49,7 +49,7 @@ tt_um_pio_engine
 ├── host_spi           u_spi    (3 x sync_2ff: SCK, MOSI, CS_n)
 ├── register_map       u_regs
 ├── profile_regs       u_prof
-├── pio_imem           u_imem   (RM_IHPSG13_1P_512x32 macro u_sram, or flops)
+├── pio_imem           u_imem   (RM_IHPSG13_1P_512x32 macro u_sram)
 ├── pio_unit           u_sm0
 │   ├── pio_clkdiv     u_div
 │   ├── pio_sm         u_core
@@ -61,7 +61,7 @@ tt_um_pio_engine
 
 ## Open interface questions (assumed answers used in these files)
 
-- Host INSTR while stopped runs once on the next system cycle, ignoring the divider; if it would stall it has no effect.
+- Host INSTR while stopped runs once on the next system cycle, ignoring the divider and its delay; if it would stall it has no effect. It is ignored while FAULTED, and a reserved INSTR word faults the SM.
 - CTRL.ENABLE without RESTART resumes at the current PC.
 - Profile fields exceed one 16-bit register, so profile banks use extra addresses (08 PINCTRL2, 09 EXECCTRL2, 0A WRAP_TOP, 0B PAGES). See register_map.md.
 - IMEM_DATA and INSTR take two 16-bit transfers per 32-bit word ([31:16] first). A partial pair is dropped and sets HOST_ERR cause 1.

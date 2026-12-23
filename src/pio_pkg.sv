@@ -9,7 +9,7 @@ package pio_pkg;
   // ---- Constants ----
   localparam int          N_PINS     = 8;         // protocol pins (uio)
   localparam int          INSTR_W    = 32;        // XT [31:16] + PIO core [15:0]
-  localparam int          IMEM_WORDS = 512;       // SRAM words (fallbacks: 256 SRAM, 128 flops)
+  localparam int          IMEM_WORDS = 512;       // SRAM words (timing fallback: 256 x 32 macro)
   localparam int          PC_W       = 9;         // log2(IMEM_WORDS)
   localparam int          N_PAGES    = 16;        // 32-word pages
   localparam int          PAGE_WORDS = 32;        // words per page
@@ -83,33 +83,6 @@ package pio_pkg;
     logic [15:0] delay;        // cycles after the last edge, 0 to 65,535
     logic [15:0] width;        // disturbance cycles, 1 to 65,535
   } fi_cfg_t;
-
-  // ---- Decoded instruction, output of pio_decode (78 bits) ----
-  typedef struct packed {
-    logic [2:0]  op;        // opcode
-    logic        reserved;  // reserved encoding; SM faults
-    logic [8:0]  delay;     // {DLYHI, delay bits left after side-set}
-    logic        ss_valid;  // side-set applies to this instruction
-    logic [4:0]  ss_data;   // side-set value, right-aligned, enable bit removed
-    logic [2:0]  ss_width;  // side-set data bits
-    logic [2:0]  jmp_cond;
-    logic [3:0]  jmp_pg;    // JMP page offset (XT PG)
-    logic [4:0]  jmp_addr;  // JMP address within the target page
-    logic        wait_pol;
-    logic [1:0]  wait_src;
-    logic [4:0]  wait_idx;
-    logic [2:0]  sd;        // source/destination for IN, OUT, MOV dst, SET
-    logic [5:0]  bitcount;  // IN/OUT count 1 to 32 (0 decoded as 32)
-    logic        is_pull;   // 1 PULL, 0 PUSH
-    logic        if_flag;   // iffull (PUSH) or ifempty (PULL)
-    logic        block;     // blocking PUSH/PULL
-    logic [1:0]  mov_op;
-    logic [2:0]  mov_src;
-    logic [12:0] set_data;  // SET literal {OPX, data}
-    logic [2:0]  ext_sub;   // EXT sub-op
-    logic [1:0]  crc_bsrc;  // CRC bit source
-    logic        crc_dir;   // CRC direction: 0 reflected, 1 normal
-  } dec_t;
 
   // ---- Helpers ----
 

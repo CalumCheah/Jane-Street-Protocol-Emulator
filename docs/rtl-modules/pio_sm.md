@@ -18,9 +18,9 @@ Single-stage PIO core. On each `sm_en` cycle: delay, select (pending EXEC else I
 | --- | --- | --- | --- | --- |
 | `sm_en` | in | 1 | pio_clkdiv.sm_en | SM cycle enable |
 | `enable` | in | 1 | pio_unit.enable | Run while high; without RESTART resumes at current PC |
-| `restart_pulse` | in | 1 | pio_unit.restart_pulse | PC <- cfg.entry_pc; clear X, Y, ISR, OSR, CRC, POLY, counts, delay, pending EXEC |
+| `restart_pulse` | in | 1 | pio_unit.restart_pulse | PC <- cfg.entry_pc; clear X, Y, ISR, OSR, CRC, POLY, delay, pending EXEC; ISR count 0, OSR count 32 (exhausted) |
 | `clear_fault_pulse` | in | 1 | pio_unit.clear_fault_pulse | FAULTED -> STOPPED |
-| `exec_pulse` | in | 1 | pio_unit.exec_pulse | Host INSTR while stopped: runs once next system cycle |
+| `exec_pulse` | in | 1 | pio_unit.exec_pulse | Host INSTR while STOPPED: runs once next system cycle (ignored otherwise) |
 | `exec_instr` | in | 32 | pio_unit.exec_instr | Host INSTR word |
 | `cfg` | in | profile_t | pio_unit.cfg | entry_pc, exec, shift, pins |
 | `pc` | out | 9 | pio_unit.pc | Program counter of the word now executing |
@@ -46,8 +46,8 @@ Single-stage PIO core. On each `sm_en` cycle: delay, select (pending EXEC else I
 | `running` | out | 1 | pio_unit.running, pio_clkdiv.run | state_q == RUNNING |
 | `stalled` | out | 1 | pio_unit.stalled | Last SM cycle stalled |
 | `idle` | out | 1 | pio_unit.idle | Stalled on blocking PULL/autopull with TX empty |
-| `evt_txstall` | out | 1 (pulse) | pio_unit.evt_txstall | PULL stalled on empty TX |
-| `evt_rxstall` | out | 1 (pulse) | pio_unit.evt_rxstall | PUSH stalled on full RX |
+| `evt_txstall` | out | 1 (pulse) | pio_unit.evt_txstall | Blocking PULL, or OUT with autopull, stalled on empty TX (RP2350 FDEBUG.TXSTALL) |
+| `evt_rxstall` | out | 1 (pulse) | pio_unit.evt_rxstall | Blocking PUSH, or IN with autopush, stalled on full RX; or a non-blocking PUSH dropped a word (RP2350 FDEBUG.RXSTALL) |
 | `fi_trig_pulse` | out | 1 (pulse) | pio_unit.fi_trig_pulse | EXT FITRIG committed this SM cycle |
 
 ## Code structure
@@ -103,12 +103,21 @@ wire [4:0] ss_data    = (ss_opt ? {1'b0, dss[3:0]} : dss) >> dly_bits;
 
 ## Behavior reminders
 
-- Stall: WAIT false; blocking PULL on empty TX; blocking PUSH on full RX; OUT with autopull and nothing to pull; IN with autopush and RX full. A stalled instruction changes nothing but the stall flag (and side-set); its delay does not start.
+- Stall: WAIT false; blocking PULL on empty TX; blocking PUSH on full RX; OUT with autopull, OSR exhausted (count >= PULL_THRESH) and TX empty; IN with autopush whose count after the shift reaches PUSH_THRESH while RX is full. A stalled instruction changes nothing but the stall flag (and side-set); its delay does not start.
+- Autopull refills only inside an OUT: an OUT that finds the OSR exhausted pops TX and shifts the new word in the same cycle (count restarts from 0). There is no refill after the shift and none on other cycles. This differs from RP2350 (datasheet 11.5.4.2), which also refills in the background and stalls an OUT one cycle to refill: the pin timing of an autopull program differs from the RP2350 only when TX was empty as an OUT came up (here the OUT runs on the first cycle data is present, one SM cycle earlier), and the TX level drops later, which MOV STATUS can see.
+- PUSH IFFULL and PULL IFEMPTY do nothing below the threshold, with or without autopush/autopull. With autopull on, every PULL also does nothing while the OSR is not exhausted (count < PULL_THRESH), as on RP2350.
+- Non-blocking PULL on empty TX: OSR <- X, count 0. Non-blocking PUSH on full RX: the word is lost, ISR and its count clear, `evt_rxstall` pulses.
+- Counts: IN and OUT add the bit count, saturating at 32. A successful PUSH or autopush clears the ISR count; PULL and autopull clear the OSR count; MOV ISR and MOV OSR clear their count; OUT ISR, n sets the ISR count to n.
+- IN PINS and MOV from PINS read the 8 pins rotated so bit 0 is IN_BASE; bits 31:8 read 0.
+- JMP X-- and Y-- decrement whether or not the jump is taken.
 - Next PC: jump target {PC[8:5] + PG, addr} if taken; else WRAP_BOTTOM if PC == WRAP_TOP; else PC + 1 mod 512. OUT/MOV PC: {PC[8:5], value[4:0]}. Words from OUT/MOV EXEC are source[15:0] with XT = 0.
 - Fetch: `fetch_addr` = next PC when the SM advances this cycle, else `pc` (sm_en low, delay counting, stall, STOPPED). In the `restart_pulse` cycle it is `cfg.entry_pc`. It is driven in every state, so while STOPPED the SRAM keeps re-reading `pc` and the right word is ready on resume. This path (SRAM Q, decode, stall/condition, next-PC mux, SRAM address setup) is the critical path; keep it free of extra logic.
 - `instr` is ignored unless the SM is RUNNING: while stopped it can briefly hold a word the host is reading, which must not execute or fault.
 - Delay counter is 9 bits: {DLYHI, low delay bits}, packed with no gap. SET literal is {OPX, data}, 13 bits.
-- OUT EXEC / MOV EXEC ignore their own delay; the executed word runs next SM cycle with its own delay.
+- OUT EXEC / MOV EXEC ignore their own delay and advance PC as usual; the executed word runs next SM cycle with its own delay and side-set, and does not advance PC (only a jump or PC write moves it). If it stalls it stays latched and retries.
+- Host INSTR (`exec_pulse`) is accepted only while STOPPED. It is latched in the same EXEC latch (overwriting a pending OUT/MOV EXEC word) and runs on the next system cycle, ignoring the divider and its own delay, with its side-set. It does not advance PC. If it would stall it has no effect; a reserved host word faults (STOPPED -> FAULTED). A latched host word never runs once the SM is RUNNING.
+- State: ENABLE is sampled on each edge (STOPPED <-> RUNNING); an instruction in the cycle where ENABLE falls still runs. A reserved word moves to FAULTED from either state; only `clear_fault_pulse` leaves FAULTED (to STOPPED). RESTART does not change the state. A faulting EXEC word stays latched, like PC on a bad word.
+- `stalled` and `idle` update on running SM cycles that evaluate an instruction (not delay cycles); RESTART clears them.
 - Pin ranges: OUT/MOV PINS use OUT_BASE/OUT_COUNT; SET uses SET_BASE/SET_COUNT; side-set uses SIDESET_BASE; IN/WAIT PIN/MOV from PINS use IN_BASE; JMP PIN uses JMP_PIN (absolute); WAIT GPIO is absolute. All wrap modulo 8.
 - A reserved word applies no side-set.
 - EXT (see `docs/isa.md`): CRC and POLY are 32-bit registers inside pio_sm, cleared on RESTART. CRC feeds one bit per instruction; CRCLD loads CRC <- X and POLY <- Y; CRCRD loads X <- CRC; FITRIG raises `fi_trig_pulse`. No EXT sub-op stalls.

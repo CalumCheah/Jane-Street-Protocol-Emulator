@@ -15,8 +15,7 @@ module pio_pkg_tb (
     output logic [7:0]  mask,
     output logic [116:0] prof_rst,
     input  logic [116:0] prof_in,
-    input  logic [57:0]  fi_in,
-    input  logic [77:0]  dec_in
+    input  logic [57:0]  fi_in
 );
 
   assign rotl     = pio_pkg::rotl8(v, base);
@@ -28,10 +27,8 @@ module pio_pkg_tb (
 
   pio_pkg::profile_t prof;
   pio_pkg::fi_cfg_t  fi;
-  pio_pkg::dec_t     dec;
   assign prof = prof_in;
   assign fi   = fi_in;
-  assign dec  = dec_in;
 
   // ---- Constants and widths ----
   (* keep *) wire [31:0] c_N_PINS     = pio_pkg::N_PINS;
@@ -59,7 +56,6 @@ module pio_pkg_tb (
   (* keep *) wire [31:0] w_pinctrl_t   = $bits(t_pinctrl);
   (* keep *) wire [31:0] w_profile_t   = $bits(prof);
   (* keep *) wire [31:0] w_fi_cfg_t    = $bits(fi);
-  (* keep *) wire [31:0] w_dec_t       = $bits(dec);
 
   // ---- profile_t fields ----
   (* keep *) wire [8:0]  p_entry_pc            = prof.entry_pc;
@@ -99,30 +95,5 @@ module pio_pkg_tb (
   (* keep *) wire [15:0] f_count       = fi.count;
   (* keep *) wire [15:0] f_delay       = fi.delay;
   (* keep *) wire [15:0] f_width       = fi.width;
-
-  // ---- dec_t fields ----
-  (* keep *) wire [2:0] d_op       = dec.op;
-  (* keep *) wire       d_reserved = dec.reserved;
-  (* keep *) wire [8:0] d_delay    = dec.delay;
-  (* keep *) wire       d_ss_valid = dec.ss_valid;
-  (* keep *) wire [4:0] d_ss_data  = dec.ss_data;
-  (* keep *) wire [2:0] d_ss_width = dec.ss_width;
-  (* keep *) wire [2:0] d_jmp_cond = dec.jmp_cond;
-  (* keep *) wire [3:0] d_jmp_pg   = dec.jmp_pg;
-  (* keep *) wire [4:0] d_jmp_addr = dec.jmp_addr;
-  (* keep *) wire       d_wait_pol = dec.wait_pol;
-  (* keep *) wire [1:0] d_wait_src = dec.wait_src;
-  (* keep *) wire [4:0] d_wait_idx = dec.wait_idx;
-  (* keep *) wire [2:0] d_sd       = dec.sd;
-  (* keep *) wire [5:0] d_bitcount = dec.bitcount;
-  (* keep *) wire       d_is_pull  = dec.is_pull;
-  (* keep *) wire       d_if_flag  = dec.if_flag;
-  (* keep *) wire       d_block    = dec.block;
-  (* keep *) wire [1:0] d_mov_op   = dec.mov_op;
-  (* keep *) wire [2:0] d_mov_src  = dec.mov_src;
-  (* keep *) wire [12:0] d_set_data = dec.set_data;
-  (* keep *) wire [2:0]  d_ext_sub  = dec.ext_sub;
-  (* keep *) wire [1:0]  d_crc_bsrc = dec.crc_bsrc;
-  (* keep *) wire        d_crc_dir  = dec.crc_dir;
 
 endmodule

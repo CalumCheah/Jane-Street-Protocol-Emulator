@@ -25,6 +25,7 @@ project:
     - "pio_fifo_pair.sv"
     - "pio_clkdiv.sv"
     - "pio_pin_latch.sv"
+    - "pio_sm.sv"
     - "project.v"
 
 # The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
