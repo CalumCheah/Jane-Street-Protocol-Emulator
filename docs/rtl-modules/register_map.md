@@ -9,7 +9,7 @@ tags: [host, registers, decode, refusal, host_err, irq, ctrl, fdebug, host16, im
 ---
 # register_map
 
-Decodes every host request and applies every refusal rule. Owns CTRL, the active profile number, HOST_ERR, IRQ_EN, PIN_EN, PINCFG, PARK, IMEM_ADDR, FDEBUG, the injector settings and HOST16 packing. Responds 1 to 2 cycles after accepting (inside the 4-cycle contract). "Refused" always means: nothing changes and HOST_ERR is set. Clears CTRL.ENABLE in the cycle it sees `sm_state` == FAULTED, so clearing a fault never resumes the SM by itself.
+Decodes every host request and applies every refusal rule. Owns CTRL, the active profile number, HOST_ERR, IRQ_EN, PIN_EN, PINCFG, PARK, IMEM_ADDR, FDEBUG, the injector settings and HOST16 packing. Responds 1 cycle after accepting, 2 for the first half of an IMEM_DATA read (inside the 4-cycle contract). "Refused" always means: nothing changes and HOST_ERR is set. A write is refused when it is processed; a read is refused in its response (`rsp_error`), but HOST_ERR (and RXUNDER) are set only at its `rd_commit`, so a burst look-ahead the host never clocks leaves no trace. Clears CTRL.ENABLE in the cycle it sees `sm_state` == FAULTED, so clearing a fault never resumes the SM by itself.
 
 ## Ports
 
@@ -27,7 +27,7 @@ Decodes every host request and applies every refusal rule. Owns CTRL, the active
 | `rsp_valid` | out | 1 | host_spi.rsp_valid | Response |
 | `rsp_rdata` | out | 16 | host_spi.rsp_rdata | Read data |
 | `rsp_error` | out | 1 | host_spi.rsp_error | Refused |
-| `rd_commit` | in | 1 (pulse) | host_spi.rd_commit | Finalize the last read |
+| `rd_commit` | in | 1 (pulse) | host_spi.rd_commit | Finalize the last read, or record its refusal |
 | `partial_error` | in | 1 (pulse) | host_spi.partial_error | CS_n rose mid-word: set HOST_ERR cause 1 |
 
 ### Profiles
@@ -50,7 +50,7 @@ Decodes every host request and applies every refusal rule. Owns CTRL, the active
 
 | Port | Dir | Width | Peer | Description |
 | --- | --- | --- | --- | --- |
-| `imem_host_own` | out | 1 | pio_imem.host_own | SM not RUNNING: host accesses allowed. The host takes the port only in `imem_we` or `imem_re` cycles |
+| `imem_host_own` | out | 1 | pio_imem.host_own | SM not RUNNING and CTRL.ENABLE clear: host accesses allowed. The host takes the port only in `imem_we` or `imem_re` cycles |
 | `imem_we` | out | 1 (pulse) | pio_imem.host_we | IMEM_DATA write (second half-word). Never in a cycle where RESTART or ENABLE takes effect |
 | `imem_re` | out | 1 (pulse) | pio_imem.host_re | IMEM_DATA read. Same restriction as `imem_we` |
 | `imem_addr` | out | 9 | pio_imem.host_addr | IMEM_ADDR (auto-increments after each word) |
@@ -161,17 +161,17 @@ Header bank [14:12], address [7:0]. Banks 5 and 6 refused (cause 2). An address 
 
 1 partial word (CS_n rose in the middle of a 16-bit word); 2 bad address, bank 5/6, header reserved bits set, read of a write-only register, or write to a read-only register; 3 refused by state; 4 FIFO full on write or empty on read; 5 value out of range (SIDESET_COUNT > 5, OUT_COUNT or SET_COUNT > 8) or undefined data bits set.
 
-Half-word pairs (IMEM_DATA, and TXF and RXF without HOST16) are the host's responsibility: the chip cannot tell a lone half from a pair split across frames, so it does not detect one. A first half is held until the second half arrives; if the host breaks the rule, the result is undefined.
+Half-word pairs (IMEM_DATA, and TXF and RXF without HOST16) are the host's responsibility: the chip cannot tell a lone half from a pair split across frames, so it does not detect one. A first half is held until the second half arrives; if the host breaks the rule, the result is undefined. A write to IMEM_ADDR restarts both IMEM_DATA pairings (write and read) at the first half.
 
 ## Refusal rules (all cause 3 unless noted)
 
 - Write to the active profile while RUNNING.
 - CTRL with ENABLE when, for the profile that will be active (CTRL.PROFILE if RESTART is set, else the active one): PAGES is 0, ENTRY_PC's page is not in PAGES, or any page in PAGES is not LOADED.
 - PIN_EN, PINCFG or PARK write while RUNNING; PIN_EN or PINCFG write while `fi_busy`.
-- IMEM_DATA read or write while RUNNING.
+- IMEM_DATA read or write while RUNNING, or while CTRL.ENABLE is set (the SM owns the SRAM from the CTRL write that enables it).
 - CLEAR[2] or CLEAR[3] while RUNNING.
 - FI_CFG/COUNT/DELAY/WIDTH write while `fi_busy`.
-- FI_CTRL arm when COUNT or WIDTH is 0, already armed, SM FAULTED, or target pin not in PIN_EN. Arm and cancel together: cancel wins.
+- FI_CTRL arm when COUNT or WIDTH is 0, the injector is busy (armed, waiting or active), SM FAULTED, or target pin not in PIN_EN. Arm and cancel together: cancel wins, and the arm checks do not apply.
 - TXF write when full, RXF read when empty: cause 4.
 - Profile write with a value out of range or undefined bits set: cause 5 (checked before the state rule; either refusal leaves the profile unchanged).
 

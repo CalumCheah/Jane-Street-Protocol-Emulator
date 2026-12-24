@@ -29,18 +29,18 @@ Serial side of the host link. SPI mode 0, MSB first, SCK at most clk / 12 (5 MHz
 | `req_wdata` | out | 16 | register_map.req_wdata | Write word (complete) |
 | `rsp_valid` | in | 1 | register_map.rsp_valid | Response for the outstanding request |
 | `rsp_rdata` | in | 16 | register_map.rsp_rdata | Read data |
-| `rsp_error` | in | 1 | register_map.rsp_error | Refused; a refused read is never committed |
-| `rd_commit` | out | 1 (pulse) | register_map.rd_commit | Host clocked the 16th bit of a read word |
+| `rsp_error` | in | 1 | register_map.rsp_error | Refused; a refused read word shifts out as zeros |
+| `rd_commit` | out | 1 (pulse) | register_map.rd_commit | Host clocked the 16th bit of a read word, refused or not |
 | `partial_error` | out | 1 (pulse) | register_map.partial_error | CS_n rose in the middle of a 16-bit word (not between words: pairs of words are the host's responsibility) |
 
 ## Handshake contract (from the old plan, Section 8)
 
 1. One request outstanding at a time. Every request gets exactly one response within 4 `clk` cycles.
 2. A write is requested only after its 16th bit, so it is complete. The response reports refusal.
-3. A read request only looks; it changes nothing until `rd_commit`. IMEM_DATA is readable while the SM is stopped (two 16-bit transfers per 32-bit word, [31:16] first); a committed IMEM_DATA read ends any load in progress, and the address advances on the commit of the second half.
-4. `rd_commit` makes a read final (RX pop, half-word advance). Sent when the host clocks the 16th bit.
+3. A read request only looks; it changes nothing until `rd_commit`, not even when it is refused. IMEM_DATA is readable while the SM is stopped (two 16-bit transfers per 32-bit word, [31:16] first); a committed IMEM_DATA read ends any load in progress, and the address advances on the commit of the second half.
+4. `rd_commit` makes a read final (RX pop, half-word advance), or, for a refused read, records the refusal (HOST_ERR, and RXUNDER for an empty RXF). Sent when the host clocks the 16th bit of a read word, whether it was refused or not.
 5. If CS_n rises early, `partial_error` instead, and the read has no effect.
-6. In a burst, the next read is requested after the commit. With SCK at clk / 12, half an SCK period is 6 `clk` cycles, so the next word's first bit is due on MISO 6 cycles after the commit; the 4-cycle response plus the MISO register fits. A faster SCK breaks this contract.
+6. In a burst, the next read is requested after the commit. This is a look-ahead: the next word's first bit is due on MISO before the host shows whether it will keep reading, so the last word of every read frame requests one more word that the host never clocks. Because refusals are recorded only at commit, that look-ahead leaves no trace (an RXF burst that empties the FIFO sets no HOST_ERR). With SCK at clk / 12, half an SCK period is 6 `clk` cycles, so the next word's first bit is due on MISO 6 cycles after the commit; the 4-cycle response plus the MISO register fits. A faster SCK breaks this contract.
 
 ## MISO timing budget
 

@@ -28,5 +28,6 @@ Ported from the old plan, Section 6, with "owner" read as "the SM, if the pin is
 
 ## Notes
 
-- Disturbance starts DELAY + 3 cycles after one of our own edges; 2 to 3 (rarely 4) after an external edge.
+- Disturbance starts DELAY + 3 cycles after one of our own edges; 2 to 3 (rarely 4) after an external edge. In cycles: with T the cycle in which the COUNT-th event is seen, `active_d` is high for T + DELAY to T + DELAY + WIDTH - 1.
+- Arming while the SM is stopped is allowed: the injector stays armed and counts once the SM runs. Only a RUNNING -> not RUNNING change aborts (armed, waiting or active go to idle).
 - FITRIG latency, which the model follows: `ext_trig_pulse` is high in the SM cycle that commits the FITRIG and comes straight from decode of the SRAM word, so the injector registers it first and counts the registered pulse. The disturbance therefore reaches the pads DELAY + 1 system cycles after the FITRIG's commit edge (the edge where the FITRIG's own side-set and pin writes land). Registering keeps FITRIG off the SRAM-to-pad critical path.

@@ -39,7 +39,7 @@ The only module that drives `uio`. Per pin, each stage can only restrict or modi
 | --- | --- |
 | 1 Pin enable | oe = dir_d & pin_en; val = out_d |
 | 2 Open-drain | if od: oe = oe & !val, val = 0 (never driven high) |
-| 3 Injector (target pin, active) | mode 0: drive 0; 1: drive 1 (open-drain: release); 2: release; 3: invert (released stays released; open-drain: low <-> released) |
+| 3 Injector (target pin, active) | mode 0: drive 0; 1: drive 1 (open-drain: release); 2: release; 3: invert (released stays released; open-drain: low <-> released). Modes 0 and 1 drive the pin even if the SM left it an input, but only if it is in PIN_EN. For invert, an open-drain pin the SM drives (DIR set) is pulled low when the SM asked for 1 and released when it asked for 0 |
 | 4 Park / state | if !sm_running: oe = pin_en & park_en (open-drain with park_val 1: release), val = park_val (open-drain: 0) |
 | 5 Pad register | pad_oe_q, pad_out_q reset to released; uio_oe = pad_oe_q & ena |
 

@@ -21,7 +21,8 @@ PYTHON ?= python3
 # source_files in info.yaml.
 PROJECT_SOURCES = isa_pkg.sv pio_pkg.sv reset_sync.v sync_2ff.v \
                   pio_imem.sv pio_fifo_pair.sv pio_clkdiv.sv pio_pin_latch.sv pio_sm.sv \
-                  project.v
+                  pio_unit.sv profile_regs.sv gpio_fabric.sv fault_injector.sv \
+                  host_spi.sv register_map.sv project.v
 RTL_SOURCES = $(addprefix $(SRC_DIR)/,$(PROJECT_SOURCES))
 
 # IHP behavioral model of the instruction SRAM macro, copied unchanged into
@@ -37,7 +38,7 @@ SRAM_MODELS    = $(SRAM_MACRO) $(SRAM_MODEL_DIR)/RM_IHPSG13_1P_core_behavioral_b
 # Unit benches. Each has a cocotb module unit/test_<name>.py. Its toplevel is
 # unit/<name>_tb.sv when that wrapper exists, otherwise the module <name>.
 UNITS = isa_pkg pio_pkg reset_sync sync_2ff pio_imem pio_fifo_pair pio_clkdiv pio_pin_latch \
-        pio_sm
+        pio_sm profile_regs gpio_fabric fault_injector host_spi register_map pio_unit
 
 ifeq ($(GATES),yes)
   BENCH ?= tt
