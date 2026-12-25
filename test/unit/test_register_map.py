@@ -302,27 +302,105 @@ async def test_ctrl_enable_checks(dut):
 
 
 @cocotb.test()
-async def test_txf_rxf(dut):
-    """TXF and RXF pairs and HOST16 placement; full/empty cause 4 with TXOVER/RXUNDER."""
+@cocotb.parametrize(pop_on_lower=[False, True])
+async def test_txf_full_word_refusal(dut, pop_on_lower):
+    """Full is checked on the lower half; a pop on that edge cannot admit the write."""
     rm = await setup(dut)
-    for i in range(4):
-        assert await rm.write32(SM, TXF, 0x11110000 * (i + 1) + i) == 0
+    words = (0x11110001, 0x22220002, 0x33330003, 0x44440004)
+    for word in words:
+        assert await rm.write32(SM, TXF, word) == 0
+    assert int(dut.tx_level.value) == 4
+    assert await rm.write(SM, TXF, 0xAABB) == 0
+    assert int(dut.tx_level.value) == 4
+    assert (await rm.read(SM, FDEBUG))[0] == 0
+    await rm.expect_err(0)
+
+    if pop_on_lower:
+        lower = cocotb.start_soon(rm.write(SM, TXF, 0xCCDD))
+        await RisingEdge(dut.rsp_valid)
+        await FallingEdge(dut.clk)
+        dut.sm_pop.value = 1
+        assert await lower == 1
+        dut.sm_pop.value = 0
+        assert int(dut.tx_level.value) == 3
+    else:
+        assert await rm.write(SM, TXF, 0xCCDD) == 1
+        assert int(dut.tx_level.value) == 4
+        assert int(dut.tx_head.value) == words[0]
+        await rm.pulse("sm_pop")
+
+    # Retry while both error flags are sticky and without resetting the pairing.
+    assert await rm.write(SM, TXF, 0x1122) == 0
+    assert int(dut.tx_level.value) == 3
+    assert await rm.write(SM, TXF, 0x3344) == 0
+    assert int(dut.tx_level.value) == 4
+    await rm.expect_err(4)
+    assert (await rm.read(SM, FDEBUG))[0] == 0x4
+    for word in (*words[1:], 0x11223344):
+        assert int(dut.tx_head.value) == word
+        await rm.pulse("sm_pop")
+    assert int(dut.tx_level.value) == 0
+
+
+@cocotb.test()
+async def test_txf_slot_opens_between_halves(dut):
+    """A word beginning at full can enqueue if the SM frees a slot before the lower half."""
+    rm = await setup(dut)
+    words = (0x11110001, 0x22220002, 0x33330003, 0x44440004)
+    for word in words:
+        assert await rm.write32(SM, TXF, word) == 0
+    assert int(dut.tx_level.value) == 4
+    assert await rm.write(SM, TXF, 0xAABB) == 0
+    await rm.pulse("sm_pop")
+    assert int(dut.tx_level.value) == 3
+    assert await rm.write(SM, TXF, 0xCCDD) == 0
+    assert int(dut.tx_level.value) == 4
+    await rm.expect_err(0)
+    assert (await rm.read(SM, FDEBUG))[0] == 0
+    for word in (*words[1:], 0xAABBCCDD):
+        assert int(dut.tx_head.value) == word
+        await rm.pulse("sm_pop")
+    assert int(dut.tx_level.value) == 0
+
+
+@cocotb.test()
+@cocotb.parametrize(bank_addr_data=[(SM, CLEAR, 0x4), (GL, CTRL, 0x2)])
+async def test_txf_pairing_reset(dut, bank_addr_data):
+    """An accepted TX clear or restart discards a pending upper half and empties TX."""
+    rm = await setup(dut)
+    assert await rm.write32(SM, TXF, 0x11223344) == 0
+    assert await rm.write(SM, TXF, 0xAABB) == 0
+    assert int(dut.tx_level.value) == 1
+    assert await rm.write(*bank_addr_data) == 0
+    await FallingEdge(dut.clk)
+    assert int(dut.tx_level.value) == 0
+    assert await rm.write(SM, TXF, 0xCCDD) == 0
+    assert int(dut.tx_level.value) == 0
+    assert await rm.write(SM, TXF, 0xEEFF) == 0
+    assert int(dut.tx_level.value) == 1
+    assert int(dut.tx_head.value) == 0xCCDDEEFF
+    await rm.expect_err(0)
+
+
+@cocotb.test()
+async def test_txf_rxf(dut):
+    """HOST16 placement and full TXF, plus RXF pairing and empty cause 4."""
+    rm = await setup(dut)
+    # HOST16: one write per word; OUT_SHIFTDIR right -> [15:0], left -> [31:16]
+    assert await rm.write(0, EXECCTRL2, 1 << 7) == 0
+    assert await rm.write(SM, TXF, 0xABCD) == 0
+    assert int(dut.tx_level.value) == 1
+    assert int(dut.tx_head.value) == 0x0000ABCD
+    assert await rm.write(0, SHIFTCTRL, 0x0004) == 0     # IN right, OUT left
+    assert await rm.write(SM, TXF, 0x1234) == 0
+    await rm.pulse("sm_pop")
+    assert int(dut.tx_head.value) == 0x12340000
+    for data in (0x2345, 0x3456, 0x4567):
+        assert await rm.write(SM, TXF, data) == 0
     assert int(dut.tx_level.value) == 4
     assert await rm.write(SM, TXF, 0xDEAD) == 1
     await rm.expect_err(4)
-    assert (await rm.read(SM, FDEBUG))[0] == 0x4, "TXOVER"
-    assert int(dut.tx_head.value) == 0x11110000
-    # HOST16: one write per word; OUT_SHIFTDIR right -> [15:0], left -> [31:16]
-    assert await rm.write(SM, CLEAR, 0x6) == 0           # empty TX, clear FDEBUG
-    assert await rm.write(0, EXECCTRL2, 1 << 7) == 0
-    assert await rm.write(SM, TXF, 0xABCD) == 0
-    assert await rm.write(0, SHIFTCTRL, 0x0004) == 0     # IN right, OUT left
-    assert await rm.write(SM, TXF, 0x1234) == 0
-    await FallingEdge(dut.clk)
-    dut.sm_pop.value = 1
-    await FallingEdge(dut.clk)
-    assert int(dut.tx_head.value) == 0x12340000
-    dut.sm_pop.value = 0
+    assert (await rm.read(SM, FDEBUG))[0] == 0x4
     # RXF: SM pushes, host reads
     for w in (0xCAFEF00D, 0x00010002):
         dut.sm_push.value, dut.sm_wdata.value = 1, w
@@ -348,10 +426,15 @@ async def test_clear_and_fdebug(dut):
     assert await rm.write(SM, CLEAR, 0x2) == 0
     assert (await rm.read(SM, FDEBUG))[0] == 0
     assert await rm.write32(SM, TXF, 1) == 0
+    assert await rm.write(SM, TXF, 0xABCD) == 0
     dut.sm_state.value = RUNNING
     assert await rm.write(SM, CLEAR, 0x4) == 1
     await rm.expect_err(3)
     assert int(dut.tx_level.value) == 1
+    assert await rm.write(SM, TXF, 0x1234) == 0
+    assert int(dut.tx_level.value) == 2
+    await rm.pulse("sm_pop")
+    assert int(dut.tx_head.value) == 0xABCD1234
     dut.sm_state.value = STOPPED
     assert await rm.write(SM, CLEAR, 0x4) == 0
     await FallingEdge(dut.clk)

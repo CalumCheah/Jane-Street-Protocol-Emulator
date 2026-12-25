@@ -178,6 +178,7 @@ module register_map (
   wire        host16    = act_cfg.exec.host16;
   wire        in_right  = act_cfg.shift.in_shiftdir;
   wire        out_right = act_cfg.shift.out_shiftdir;
+  wire        tx_complete = host16 | tx_ph_q;
 
   // Profile register addresses 02 to 0C, all 8 bits checked.
   wire prof_addr_ok = (r_addr_q >= 8'h02) & (r_addr_q <= 8'h0C);
@@ -256,8 +257,8 @@ module register_map (
                     else if (d_clr_fifo && running)          begin bad = 1'b1; cause = C_STATE; end
         R_FDEBUG:   if (r_write_q) begin bad = 1'b1; cause = C_ADDR; end
                     else rdata = {12'd0, fd_rxunder_q, fd_txover_q, fd_rxstall_q, fd_txstall_q};
-        R_TXF:      if (!r_write_q)  begin bad = 1'b1; cause = C_ADDR; end
-                    else if (txf_full) begin bad = 1'b1; cause = C_FIFO; end
+        R_TXF:      if (!r_write_q)                       begin bad = 1'b1; cause = C_ADDR; end
+                    else if (tx_complete && txf_full)     begin bad = 1'b1; cause = C_FIFO; end
         R_RXF: begin
                     rkind = LR_RXF;
                     if (r_write_q)      begin bad = 1'b1; cause = C_ADDR; end
@@ -324,7 +325,7 @@ module register_map (
   // First half of an IMEM_DATA read: read the SRAM now, respond next cycle.
   wire imem_rd1 = rd_now & ~bad & is_global & (r_addr_q == R_IMEM_DATA) & ~imem_rph_q;
   wire imem_wr2 = w_gl & (r_addr_q == R_IMEM_DATA) & imem_wph_q;
-  wire tx_push  = w_sm & (r_addr_q == R_TXF) & (host16 | tx_ph_q);
+  wire tx_push  = w_sm & (r_addr_q == R_TXF) & tx_complete;
 
   // ===========================================================================
   // Outputs
@@ -387,6 +388,7 @@ module register_map (
   wire        err_set   = err_now | err_rd | partial_error;
   wire [3:0]  err_cause = err_now ? cause : (err_rd ? lr_cause_q : C_PARTIAL);
   wire        err_clear = w_gl & (r_addr_q == R_HOST_ERR) & d[0];
+  wire        tx_over   = err_now & is_sm & (r_addr_q == R_TXF) & (cause == C_FIFO);
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin
@@ -496,16 +498,19 @@ module register_map (
       end
       if (evt_txstall) fd_txstall_q <= 1'b1;
       if (evt_rxstall) fd_rxstall_q <= 1'b1;
-      if (proc_q && r_write_q && is_sm && r_addr_q == R_TXF && cause == C_FIFO) fd_txover_q <= 1'b1;
+      if (tx_over) fd_txover_q <= 1'b1;
       if (err_rd && lr_kind_q == LR_RXF && lr_cause_q == C_FIFO) fd_rxunder_q <= 1'b1;
 
       // ---- bank 4 writes ----
+      // A lower half consumes the pair even when the FIFO refuses the word.
+      if (tx_over && !host16) tx_ph_q <= 1'b0;
       if (w_sm) begin
         case (r_addr_q)
           R_CLEAR: begin
             clrf_q   <= d[0];
             clr_tx_q <= d[2];
             clr_rx_q <= d[3];
+            if (d[2]) tx_ph_q <= 1'b0;
           end
           R_TXF: if (!host16) begin
             if (tx_ph_q) tx_ph_q <= 1'b0;
@@ -527,6 +532,7 @@ module register_map (
             if (d[1]) begin
               restart_q <= 1'b1;
               active_q  <= d[5:4];
+              tx_ph_q   <= 1'b0;
             end
           end
           R_PIN_EN:    pin_en_q <= d[7:0];
