@@ -159,6 +159,7 @@ Work in this order. Each step has a completion check; do not start a step that d
 7. **Add the host interface.**
    - host\_spi (mode 0, 16-bit header and words) and register\_map: banks 0 to 3 profiles, bank 4 SM, bank 7 global, banks 5 and 6 refused; every refusal rule sets HOST\_ERR; HOST16 packing; burst on TXF, RXF and IMEM\_DATA (two transfers per 32-bit word, readable, refused while running).
    - Keep the 4-cycle response contract from the old plan.
+   - Keep both halves of a 32-bit host word in one CS frame. Accept or refuse TXF on the lower half, keep one RXF result for both halves, and discard unfinished pairs at frame end. A burst can include multiple complete words. [Host register map](rtl-modules/register_map.md#32-bit-data-transfers)
    - Done when: UART TX and SPI run end to end through the real host pins in cocotb.
 8. **Add the fault injector.** Port it from the old plan Section 6, reading “owner” as “the SM, if the pin is in PIN\_EN”. Add the trigger-source bit (FI\_CFG[9]) so EXT FITRIG events can replace pin edges. Done when: it flips one chosen UART bit and fakes an I2C ACK in simulation.
 9. **Port the programs (can run alongside steps 4 to 8).**
@@ -179,7 +180,7 @@ Verification is judged and the write-up is weighed heavily, so every layer below
 | RP2350 cross-check (optional) | Programs whose behavior coincides with the RP2350 (no XT, EXT or autopull refill timing) compared on pin traces | An independent implementation of the same ideas; a mismatch is a reason to look, not a requirement to match |
 | Protocol checkers | UART, SPI modes 0 to 3, I2C 100 and 400 kHz with stretching, through the real host pins in cocotb, plus one third-party checker per protocol | Shows the protocols work as a device would see them |
 | Switching test | Cycle all four profiles with random traffic; every inactive pin holds its park level; no glitch at the switch | Covers the one behavior that sequential operation adds |
-| Host interface | Bursts, partial words, refused writes, SCK phase sweep, FIFO access while running | The host link is the only way in; refusal rules must hold |
+| Host interface | Bursts, partial transfers and pairs, FIFO availability changing between halves, read look-ahead, IMEM page loads across frames, SCK phase sweep, FIFO access while running | Check refusal handling, word alignment, and recovery at the next frame |
 | Formal | FIFO counts in range and order kept; a stalled instruction changes nothing but the stall and idle flags; open-drain never driven high; pins outside PIN\_EN never driven (against the registered PIN\_EN); stop and fault return pins to park | Safety rules should be proven, not sampled |
 | Planted bugs | Off-by-one delay, wrong shift direction, missing PIN\_EN check, side-set precedence swapped; each must fail a test | Measures how good the tests are; results go in the write-up |
 | Physical | Gate-level simulation of every program; timing at all corners; SRAM LVS and IR drop; precheck | Recommended by the competition; catches reset and X-propagation bugs |

@@ -9,7 +9,9 @@ tags: [host, registers, decode, refusal, host_err, irq, ctrl, fdebug, host16, im
 ---
 # register_map
 
-Decodes every host request and applies every refusal rule. Owns CTRL, the active profile number, HOST_ERR, IRQ_EN, PIN_EN, PINCFG, PARK, IMEM_ADDR, FDEBUG, the injector settings and HOST16 packing. Responds 1 cycle after accepting, 2 for the first half of an IMEM_DATA read (inside the 4-cycle contract). "Refused" always means: nothing changes and HOST_ERR is set. A write is refused when it is processed; a read is refused in its response (`rsp_error`), but HOST_ERR (and RXUNDER) are set only at its `rd_commit`, so a burst look-ahead the host never clocks leaves no trace. Clears CTRL.ENABLE in the cycle it sees `sm_state` == FAULTED, so clearing a fault never resumes the SM by itself.
+Decodes host requests and applies refusal rules. Owns CTRL, the active profile number, HOST_ERR, IRQ_EN, PIN_EN, PINCFG, PARK, IMEM_ADDR, FDEBUG, the injector settings and HOST16 packing. Responds 1 cycle after accepting, or 2 for the first half of an accepted IMEM_DATA read. A write refusal is recorded during processing. A read refusal is recorded on `rd_commit`, when the host finishes clocking the refused transfer. Clears CTRL.ENABLE in the cycle it sees `sm_state` == FAULTED.
+
+The RTL implements atomic TXF writes. A pending TX upper half can still carry across CS frames. Same-frame enforcement, RXF pair handling and IMEM_DATA frame-end cleanup are planned.
 
 ## Ports
 
@@ -28,7 +30,8 @@ Decodes every host request and applies every refusal rule. Owns CTRL, the active
 | `rsp_rdata` | out | 16 | host_spi.rsp_rdata | Read data |
 | `rsp_error` | out | 1 | host_spi.rsp_error | Refused |
 | `rd_commit` | in | 1 (pulse) | host_spi.rd_commit | Finalize the last read, or record its refusal |
-| `partial_error` | in | 1 (pulse) | host_spi.partial_error | CS_n rose mid-word: set HOST_ERR cause 1 |
+| `partial_error` | in | 1 (pulse) | host_spi.partial_error | CS_n rose in the middle of a 16-bit transfer, HOST_ERR cause 1 |
+| `frame_end` (planned) | in | 1 (pulse) | host_spi.frame_end | End of CS frame. Process the final completed transfer before discarding unfinished pairing and read look-ahead |
 
 ### Profiles
 
@@ -56,7 +59,7 @@ Decodes every host request and applies every refusal rule. Owns CTRL, the active
 | `imem_addr` | out | 9 | pio_imem.host_addr | IMEM_ADDR (auto-increments after each word) |
 | `imem_wdata` | out | 32 | pio_imem.host_wdata | Word: [31:16] from the first write, [15:0] from the second |
 | `imem_rdata` | in | 32 | pio_imem.host_rdata | Read word, valid only in the cycle after `imem_re`; capture it then |
-| `imem_load_abort` | out | 1 (pulse) | pio_imem.load_abort | IMEM_ADDR written, or an IMEM_DATA read committed |
+| `imem_load_abort` | out | 1 (pulse) | pio_imem.load_abort | IMEM_ADDR written or an accepted IMEM_DATA read half committed |
 | `imem_loaded` | in | 16 | pio_imem.loaded | LOADED per page |
 
 ### State machine
@@ -82,7 +85,7 @@ Decodes every host request and applies every refusal rule. Owns CTRL, the active
 | `txf_wdata` | out | 32 | pio_unit.txf_wdata | TX word |
 | `txf_full` | in | 1 | pio_unit.txf_full | Push refused, cause 4, sets TXOVER |
 | `tx_level` | in | 4 | pio_unit.tx_level | STATUS[11:8] |
-| `rxf_pop` | out | 1 | pio_unit.rxf_pop | On rd_commit of the last half-word |
+| `rxf_pop` | out | 1 | pio_unit.rxf_pop | On the final commit of a successful RXF word, one transfer with HOST16 or the lower half otherwise |
 | `rxf_rdata` | in | 32 | pio_unit.rxf_rdata | RX head |
 | `rxf_empty` | in | 1 | pio_unit.rxf_empty | Read refused, cause 4, sets RXUNDER |
 | `rx_level` | in | 4 | pio_unit.rx_level | STATUS[15:12] |
@@ -130,10 +133,10 @@ Header bank [14:12], address [7:0]. Banks 5 and 6 refused (cause 2). An address 
 | Addr | Name | Access | Bits |
 | --- | --- | --- | --- |
 | 00 | STATUS | R | [1:0] state, [2] stalled, [3] IDLE (stalled at IDLE_PC), [5:4] active profile, [7:6] fault cause (0 none, 1 reserved word, 2 page outside PAGES), [11:8] TX level, [15:12] RX level |
-| 01 | CLEAR | W | [0] clear fault, [1] clear FDEBUG, [2] empty TX, [3] empty RX |
+| 01 | CLEAR | W | [0] clear fault, [1] clear FDEBUG, [2] empty TX and reset TX pairing, [3] empty RX (RX pairing reset planned) |
 | 02 | FDEBUG | R | [0] TXSTALL, [1] RXSTALL, [2] TXOVER, [3] RXUNDER (sticky) |
-| 0A | TXF | W, burst | HOST16: one write per word, placed in [31:16] if OUT_SHIFTDIR left, else [15:0]. Else two writes, high half first, pushed on the second; the host must always send both |
-| 0B | RXF | R, burst | HOST16: [31:16] if IN_SHIFTDIR right, else [15:0]. Else two reads, high half first, popped on the second commit; the host must always read both |
+| 0A | TXF | W, burst | HOST16 uses one transfer, placed in [31:16] if OUT_SHIFTDIR left or [15:0] if right. Otherwise uses two transfers, upper half first, with the full check and push on the lower half |
+| 0B | RXF | R, burst | HOST16 reads [31:16] if IN_SHIFTDIR right or [15:0] if left. Otherwise uses two transfers, upper half first, and pops on a successful lower-half commit. The planned same-frame behavior checks empty on the upper-half request |
 | 0C | DEBUG_PC | R | [8:0] PC ([8:5] is the page) |
 
 ### Global bank 7
@@ -142,13 +145,13 @@ Header bank [14:12], address [7:0]. Banks 5 and 6 refused (cause 2). An address 
 | --- | --- | --- | --- |
 | 00 | ID | R | 0x5045 |
 | 01 | INFO | R | [3:0] SM count (1), [7:4] log2(IMEM words) - 5 (4 = 512 words), [15:8] version (0x04 = ISA v4, see docs/isa.md) |
-| 02 | CTRL | RW | [0] ENABLE (cleared by hardware when the SM faults), [1] RESTART (self-clearing; also flushes both FIFOs), [5:4] PROFILE |
+| 02 | CTRL | RW | [0] ENABLE (cleared by hardware when the SM faults), [1] RESTART (self-clearing, flushes both FIFOs and resets TX pairing, with RX pairing reset planned), [5:4] PROFILE |
 | 04 | PIN_EN | RW, stopped only | [7:0] |
 | 05 | PINCFG | RW, stopped only | [7:0] open-drain, [15:8] SYNC_BYPASS |
 | 06 | IRQ_EN | RW | [0] RX not empty, [4] TX not full, [8] fault, [9] HOST_ERR, [10] IDLE (proposed) |
 | 07 | HOST_ERR | RW | [0] error (write 1 to clear), [7:4] first cause |
 | 08 | IMEM_ADDR | RW | [8:0]; [8:5] is the page |
-| 09 | IMEM_DATA | RW, burst | Two 16-bit transfers per word, [31:16] first; the host must always send both. A write commits on the second half; a read returns both halves, ends any load in progress (`imem_load_abort`) and advances on the second commit. Refused while RUNNING (single-port SRAM) |
+| 09 | IMEM_DATA | RW, burst | Two transfers per word, [31:16] first. The lower half completes a write or advances a read. Each accepted read half commits `imem_load_abort`. Refused while RUNNING or CTRL.ENABLE is set. Same-frame pairing is planned |
 | 0A | PAGE_STATUS | R | [15:0] LOADED per page |
 | 0B | PARK | RW, stopped only | [7:0] PARK_EN, [15:8] PARK_VAL |
 | 10 | FI_CFG | RW | [2:0] target, [5:3] trigger, [6] edge rising, [8:7] mode, [9] trigger source (0 pin edges, 1 EXT FITRIG) |
@@ -159,9 +162,16 @@ Header bank [14:12], address [7:0]. Banks 5 and 6 refused (cause 2). An address 
 
 ## HOST_ERR causes
 
-1 partial word (CS_n rose in the middle of a 16-bit word); 2 bad address, bank 5/6, header reserved bits set, read of a write-only register, or write to a read-only register; 3 refused by state; 4 FIFO full on write or empty on read; 5 value out of range (SIDESET_COUNT > 5, OUT_COUNT or SET_COUNT > 8) or undefined data bits set.
+1 partial transfer (also an incomplete 32-bit pair at frame end once same-frame enforcement is implemented); 2 bad address, bank 5/6, header reserved bits set, read of a write-only register, or write to a read-only register; 3 refused by state; 4 FIFO full on write or empty on read; 5 value out of range (SIDESET_COUNT > 5, OUT_COUNT or SET_COUNT > 8) or undefined data bits set.
 
-Half-word pairs (IMEM_DATA, and TXF and RXF without HOST16) are the host's responsibility: the chip cannot tell a lone half from a pair split across frames, so it does not detect one. A first half is held until the second half arrives; if the host breaks the rule, the result is undefined. A write to IMEM_ADDR restarts both IMEM_DATA pairings (write and read) at the first half.
+`HOST_ERR` retains the first cause until cleared. `FDEBUG.TXOVER` and `FDEBUG.RXUNDER` report FIFO errors. A burst can commit complete words before and after a refused word. The flags report errors without a word index.
+
+## 32-bit data transfers
+
+- **Framing (planned).** IMEM_DATA and FIFO accesses with HOST16 clear use two 16-bit transfers under one CS assertion, upper half first. A frame can carry multiple pairs. If CS rises after a completed upper half and before the lower half completes, discard the pending pair and record cause 1 if HOST_ERR is clear. Earlier completed pairs stay committed. The next frame starts at the upper half. Reject invalid headers, addresses, and access directions before starting a pair. An unclocked look-ahead alone creates no pending pair or error.
+- **TXF.** Stage the upper half regardless of FIFO fullness. When the lower half is processed, check `txf_full` using the FIFO count at the start of that cycle. Push the complete word if space is available. Otherwise discard it, set `FDEBUG.TXOVER`, and record `HOST_ERR` cause 4 if no earlier error is latched. Either outcome makes the next transfer start a fresh pair. Accepted `CLEAR[2]` and `RESTART` discard a pending upper half. HOST16 checks fullness on its single transfer.
+- **RXF (planned).** The upper-half request samples the FIFO head or the empty result. Its commit establishes the result for the pair. If empty, return zero for both halves and record `RXUNDER` and cause 4 once, at the upper-half commit. A newly arrived word remains queued for the next pair. A successful pair pops exactly once on the lower-half commit. Ending the frame after a successful upper half leaves that FIFO word queued for a fresh read.
+- **IMEM_DATA.** Only the completed lower half writes the SRAM or advances IMEM_ADDR. An accepted upper-half read still aborts an in-progress page load when it commits. Writing IMEM_ADDR resets read and write pairing and aborts any page load in progress. With the planned frame handling, ending a frame with an unfinished pair leaves IMEM_ADDR at the word to retry. Frame-end cleanup on its own just clears pairing, so a load can continue across frames at a complete-word boundary.
 
 ## Refusal rules (all cause 3 unless noted)
 
@@ -172,7 +182,7 @@ Half-word pairs (IMEM_DATA, and TXF and RXF without HOST16) are the host's respo
 - CLEAR[2] or CLEAR[3] while RUNNING.
 - FI_CFG/COUNT/DELAY/WIDTH write while `fi_busy`.
 - FI_CTRL arm when COUNT or WIDTH is 0, the injector is busy (armed, waiting or active), SM FAULTED, or target pin not in PIN_EN. Arm and cancel together: cancel wins, and the arm checks do not apply.
-- TXF write when full, RXF read when empty: cause 4.
+- TXF full at the completed write or RXF empty at a read request gives cause 4. See [32-bit data transfers](#32-bit-data-transfers) for when the error is recorded and how a burst continues.
 - Profile write with a value out of range or undefined bits set: cause 5 (checked before the state rule; either refusal leaves the profile unchanged).
 
 ## Faults

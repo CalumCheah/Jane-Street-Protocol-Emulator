@@ -64,7 +64,7 @@ edge E(n+1):  commit (registers, FIFOs, pin pads); SRAM registers next_pc
 
 ### Host access and load time
 
-- IMEM_DATA takes two 16-bit writes per word ([31:16] first, committed on the second) and can be read the same way. Both are refused while RUNNING. The host must always send both halves: the chip cannot tell a lone half from a pair split over two frames.
+- IMEM_DATA reads and writes use two 16-bit transfers per word, [31:16] first, under one SPI chip-select assertion. Each frame can carry multiple complete words. The lower half commits a write or advances the read address. If the frame ends after the upper half, the next frame retries the word at the same address and HOST_ERR records an incomplete pair if clear. The SM owns the port while RUNNING or CTRL.ENABLE is set. An accepted read half still ends an in-progress page load when it commits. See the [host register map](rtl-modules/register_map.md#32-bit-data-transfers).
 - A page is LOADED once words 0 to 31 are written in order. Writing word 0 clears the page's LOADED bit until that load completes, so a reload that stops part way leaves the page marked not loaded.
 - A full 512-word load is about 1,024 host words; at a 5 MHz link (3.2 us per 16-bit word) that is about 3.3 ms, once after reset. The four baseline programs (under 100 words) load in under 1 ms.
 

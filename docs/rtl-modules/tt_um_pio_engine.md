@@ -10,6 +10,8 @@ tags: [top, tiny tapeout, pinout, uo_out, wiring]
 
 Tiny Tapeout top level. Wiring and the `uo_out` assignment only; no flops of its own. Port list is fixed by Tiny Tapeout.
 
+The top routes `u_spi.frame_end` to `u_regs.frame_end` alongside the request, response, `rd_commit`, and `partial_error` signals.
+
 ## Ports
 
 | Port | Dir | Width | Description |

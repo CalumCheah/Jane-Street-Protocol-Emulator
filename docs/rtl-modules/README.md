@@ -66,7 +66,7 @@ tt_um_pio_engine
 - A fault clears CTRL.ENABLE; CLEAR[0] then only moves FAULTED to STOPPED, and the host must write ENABLE again (which re-runs the PAGES checks). STATUS[7:6] gives the fault cause.
 - Every RESTART flushes both FIFOs. To preload TX: CTRL {RESTART}, write TXF, then CTRL {ENABLE}.
 - Profile fields exceed one 16-bit register, so profile banks use extra addresses (08 PINCTRL2, 09 EXECCTRL2, 0A WRAP_TOP, 0B PAGES, 0C IDLE_PC). See register_map.md.
-- IMEM_DATA, and TXF and RXF without HOST16, take two 16-bit transfers per 32-bit word ([31:16] first). The host must always send both halves: the chip cannot tell a lone half from a pair split across frames, so it does not try. HOST_ERR cause 1 means only that CS_n rose in the middle of a 16-bit word.
+- IMEM_DATA, and TXF and RXF without HOST16, use two 16-bit transfers per 32-bit word under one CS assertion ([31:16] first). The register map discards an incomplete pair at frame end and treats it as HOST_ERR cause 1, which also covers a partial 16-bit transfer.
 - IMEM_DATA is readable while the SM is stopped (single-port SRAM shared with the host); all IMEM access is refused while RUNNING.
 - Pads return to park one cycle after STOP or fault (fabric uses registered `running`).
 - A reserved word applies no side-set; PUSH or PULL with bits [4:0] non-zero is reserved.
