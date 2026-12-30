@@ -30,7 +30,7 @@ Single-stage PIO-inspired core. On each `sm_en` cycle: delay, issue the SRAM wor
 | `tx_pop` | out | 1 | pio_fifo_pair.sm_pop | PULL or autopull consumed a word |
 | `rx_full` | in | 1 | pio_fifo_pair.rx_full | RX full |
 | `rx_push` | out | 1 | pio_fifo_pair.sm_push | PUSH or autopush |
-| `rx_wdata` | out | 32 | pio_fifo_pair.sm_wdata | ISR value pushed |
+| `rx_wdata` | out | 32 | pio_fifo_pair.sm_wdata | ISR value pushed, driven from flops in the cycle after `rx_push` (see `pio_fifo_pair` SM push timing) |
 | `tx_level` | in | 4 | pio_fifo_pair.tx_level | For MOV STATUS |
 | `rx_level` | in | 4 | pio_fifo_pair.rx_level | For MOV STATUS |
 | `ss_we` | out | 8 | pio_pin_latch.ss_we | Side-set pin mask (rotated); asserted even on a stalled cycle |

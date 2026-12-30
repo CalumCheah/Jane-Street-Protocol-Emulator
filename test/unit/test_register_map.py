@@ -401,11 +401,14 @@ async def test_txf_rxf(dut):
     assert await rm.write(SM, TXF, 0xDEAD) == 1
     await rm.expect_err(4)
     assert (await rm.read(SM, FDEBUG))[0] == 0x4
-    # RXF: SM pushes, host reads
-    for w in (0xCAFEF00D, 0x00010002):
-        dut.sm_push.value, dut.sm_wdata.value = 1, w
-        await FallingEdge(dut.clk)
-    dut.sm_push.value = 0
+    # RXF: SM pushes, host reads. As from pio_sm, each word is presented in
+    # the cycle after its push, and the FIFO writes it on the edge after that.
+    dut.sm_push.value = 1                                  # push of 0xCAFEF00D
+    await FallingEdge(dut.clk)
+    dut.sm_wdata.value = 0xCAFEF00D                        # its word; push of 0x00010002
+    await FallingEdge(dut.clk)
+    dut.sm_push.value, dut.sm_wdata.value = 0, 0x00010002  # its word
+    await FallingEdge(dut.clk)
     assert await rm.read(SM, RXF) == (0xCAFE, 0), "HOST16, IN right -> [31:16]"
     assert int(dut.rx_level.value) == 1, "popped on the commit"
     assert await rm.write(0, EXECCTRL2, 0) == 0          # HOST16 off

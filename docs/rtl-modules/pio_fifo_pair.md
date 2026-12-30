@@ -36,7 +36,7 @@ TX (host to SM) and RX (SM to host) FIFOs sharing one pool of 2 x FIFO_DEPTH 32-
 | `tx_head` | out | 32 | pio_sm.tx_head | TX head word |
 | `tx_empty` | out | 1 | pio_sm.tx_empty | TX empty |
 | `sm_push` | in | 1 | pio_sm.rx_push | RX write |
-| `sm_wdata` | in | 32 | pio_sm.rx_wdata | RX word |
+| `sm_wdata` | in | 32 | pio_sm.rx_wdata | RX word, presented in the cycle after its `sm_push` (see SM push timing) |
 | `rx_full` | out | 1 | pio_sm.rx_full | RX cannot accept |
 | `tx_level` | out | 4 | pio_sm, pio_unit.tx_level | TX entries 0 to 8 |
 | `rx_level` | out | 4 | pio_sm, pio_unit.rx_level | RX entries 0 to 8 |
@@ -49,3 +49,14 @@ TX (host to SM) and RX (SM to host) FIFOs sharing one pool of 2 x FIFO_DEPTH 32-
 - Otherwise push and pop in the same cycle both succeed.
 - A FIFO of depth 0 (the other one joined) reads as both full and empty. With both join bits set, both FIFOs have depth 0.
 - `clear_tx`, `clear_rx` and the RESTART flush win over a push or pop in the same cycle.
+
+## SM push timing
+
+An RX push is split over two edges, so that `pio_sm` can drive `rx_wdata` from flops (timing; see `pio_sm` `rx_wdata`):
+
+- On the edge where `sm_push` is accepted, the FIFO reserves the slot: the write pointer and `rx_level` move then, and `rx_full` is judged on the count at the start of that cycle as above.
+- `sm_wdata` carries that push's word during the next cycle, and the FIFO writes it into the reserved slot on the following edge. `sm_wdata` is ignored in every other cycle.
+- While the reserved slot is the RX head, `rx_head` shows `sm_wdata` directly, so a host read in that cycle sees the new word.
+- A `clear_rx` or RESTART flush in the cycle the word arrives discards it.
+
+Any bench that drives `sm_push` / `sm_wdata` by hand (not through `pio_sm`) must follow this timing: give the word one cycle after its push.
