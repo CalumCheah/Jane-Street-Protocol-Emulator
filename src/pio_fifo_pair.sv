@@ -86,6 +86,9 @@ module pio_fifo_pair #(
   logic [POOL*32-1:0] pool_q;   // entry i is pool_q[i*32 +: 32] (flat: Yosys 0.33 has no 2-D packed arrays)
   logic [PW-1:0] tx_rd_q, tx_wr_q, rx_rd_q, rx_wr_q;  // offsets within each region
   logic [CW-1:0] tx_cnt_q, rx_cnt_q;
+  // PROTOTYPE: an SM push reserves its slot now; sm_wdata arrives next cycle.
+  logic          wpend_q;
+  logic [PW-1:0] wslot_q;
 
   wire tx_push_ok = host_push & (tx_cnt_q < tx_depth);
   wire tx_pop_ok  = sm_pop    & (tx_cnt_q != '0);
@@ -103,7 +106,12 @@ module pio_fifo_pair #(
       rx_rd_q  <= '0;
       rx_wr_q  <= '0;
       rx_cnt_q <= '0;
+      wpend_q  <= 1'b0;
+      wslot_q  <= '0;
     end else begin
+      wpend_q <= 1'b0;
+      if (wpend_q && !rx_reset)
+        pool_q[wslot_q*32 +: 32] <= sm_wdata;
       // TX
       if (tx_reset) begin
         tx_rd_q  <= '0;
@@ -125,7 +133,8 @@ module pio_fifo_pair #(
         rx_cnt_q <= '0;
       end else begin
         if (rx_push_ok) begin
-          pool_q[(rx_base | rx_wr_q)*32 +: 32] <= sm_wdata;
+          wpend_q <= 1'b1;
+          wslot_q <= rx_base | rx_wr_q;
           rx_wr_q                   <= (rx_wr_q + PW'(1)) & rx_mask;
         end
         if (rx_pop_ok)
@@ -137,7 +146,8 @@ module pio_fifo_pair #(
 
   // ---- Outputs ----
   assign tx_head  = pool_q[tx_rd_q*32 +: 32];
-  assign rx_head  = pool_q[(rx_base | rx_rd_q)*32 +: 32];
+  assign rx_head  = (wpend_q && wslot_q == (rx_base | rx_rd_q)) ? sm_wdata
+                                                               : pool_q[(rx_base | rx_rd_q)*32 +: 32];
   assign tx_empty = (tx_cnt_q == '0);
   assign rx_empty = (rx_cnt_q == '0);
   assign tx_full  = (tx_cnt_q >= tx_depth);

@@ -37,6 +37,7 @@ class SmBench:
         self.cycles = 0
         self.rx_log = []      # every word the bench popped from RX
         self.dbg = False
+        self.prev_pins = (self.model.out, self.model.dir)  # PROTOTYPE
 
     async def start(self, program=None):
         """Reset, then load all 512 words through the host port: `program`
@@ -119,8 +120,12 @@ class SmBench:
             if last["issue"]:
                 g = int(d.dbg_word.value)
                 assert g == last["word"], f"{tag}: executing {g:#010x}, model {last['word']:#010x}"
+        # PROTOTYPE: pin writes (ss_we, pw_we) land one cycle after the model's.
+        prev = getattr(self, "prev_o", {"ss_we": 0, "pw_we": 0})
+        self.prev_o = {"ss_we": o["ss_we"], "pw_we": o["pw_we"]}
         for k, v in got.items():
-            assert v == o[k], f"{tag}: {k} = {v:#x}, model {o[k]:#x}"
+            ref = prev[k] if k in ("ss_we", "pw_we") else o[k]
+            assert v == ref, f"{tag}: {k} = {v:#x}, model {ref:#x}"
 
         await RisingEdge(d.clk)
         await ReadOnly()
@@ -132,7 +137,10 @@ class SmBench:
     def check(self, tag):
         d, m = self.dut, self.model
         want = {"pc": m.pc, "state": m.state, "fault_cause": m.fault_cause,
-                "out_q": m.out, "dir_q": m.dir,
+                # PROTOTYPE: enabled pins one cycle behind the model; parked pins (outside
+                # PIN_EN) are forced every cycle and do not lag.
+                "out_q": (self.prev_pins[0] & self.pin_en) | (m.out & ~self.pin_en & 0xFF),
+                "dir_q": (self.prev_pins[1] & self.pin_en) | (m.dir & ~self.pin_en & 0xFF),
                 "tx_level": len(m.tx.q), "rx_level": len(m.rx.q),
                 "txf_full": int(m.tx.full()), "rxf_empty": int(m.rx.empty()),
                 "stalled": int(m.stalled), "idle": int(m.idle),
@@ -143,6 +151,7 @@ class SmBench:
             want.update(dbg_x=m.x, dbg_y=m.y, dbg_isr=m.isr, dbg_osr=m.osr,
                         dbg_isr_cnt=m.isr_cnt, dbg_osr_cnt=m.osr_cnt, dbg_delay=m.delay,
                         dbg_crc=m.crc, dbg_poly=m.poly, dbg_in_last=m.in_last)
+        self.prev_pins = (m.out, m.dir)   # PROTOTYPE: pins one cycle behind the model
         for k, v in want.items():
             g = int(getattr(d, k).value)
             assert g == v, f"{tag}: {k} = {g:#x}, model {v:#x}"
@@ -812,6 +821,7 @@ async def test_random_programs(dut):
     """Random legal programs, configs, pins and FIFO traffic, matched every cycle."""
     start_clock(dut)
     faults = 0
-    for seed in range(24):
+    import os
+    for seed in range(int(os.environ.get('SEEDS', '24'))):
         faults += await random_run(dut, 1000 + seed, 1500)
     dut._log.info(f"random programs: {faults} fault cycles seen")

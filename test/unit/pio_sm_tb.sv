@@ -139,14 +139,14 @@ module pio_sm_tb (
   assign dbg_valid   = 1'b1;
   assign dbg_x       = u_core.x_q;
   assign dbg_y       = u_core.y_q;
-  assign dbg_isr     = u_core.isr_q;
-  assign dbg_osr     = u_core.osr_q;
+  assign dbg_isr     = u_core.isr_eff;
+  assign dbg_osr     = u_core.osr_eff;
   assign dbg_isr_cnt = u_core.isr_cnt_q;
   assign dbg_osr_cnt = u_core.osr_cnt_q;
   assign dbg_delay   = u_core.delay_q;
   assign dbg_crc     = u_core.crc_q;
   assign dbg_poly    = u_core.poly_q;
-  assign dbg_in_last = u_core.in_last_q;
+  assign dbg_in_last = u_core.in_last_eff;
   assign dbg_word    = u_core.word;
   assign dbg_issue   = u_core.issue;
 `else

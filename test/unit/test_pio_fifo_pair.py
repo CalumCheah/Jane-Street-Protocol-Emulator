@@ -4,6 +4,12 @@
 #
 # Inputs are driven at the falling edge; outputs are checked just after the
 # rising edge, against a Python reference model stepped the same way.
+#
+# sm_wdata follows the SM contract: the word of a push accepted on a clock
+# edge is presented from just after that edge until the next one (pio_sm
+# drives rx_wdata from flops), and the FIFO writes it on that next edge. The
+# tests still name the word together with its sm_push; the bench applies it
+# to the pin one edge later. The model takes the word at the push.
 
 import random
 
@@ -92,10 +98,12 @@ class Bench:
                 i[n] = 0
             elif n not in i:
                 i[n] = 0
-            getattr(d, n).value = i[n]
+            if n != "sm_wdata":             # applied after the edge, below
+                getattr(d, n).value = i[n]
         self.model.step(i)
         self.cycles += 1
         await RisingEdge(d.clk)
+        d.sm_wdata.value = i["sm_wdata"]    # word of the push on this edge
         await ReadOnly()
         for name, want in self.model.outputs().items():
             got = int(getattr(d, name).value)

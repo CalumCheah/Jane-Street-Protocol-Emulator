@@ -61,6 +61,34 @@ module pio_sm (
   logic [8:0]  delay_q;        // delay cycles left
   logic [31:0] crc_q, poly_q;  // EXT CRC unit
   logic        in_last_q;      // last bit IN shifted in (CRC bit source 10)
+
+  // ---- PROTOTYPE: retimed state ----
+  // OSR is stored unshifted; its value is osr_q shifted by osr_cnt_q.
+  logic        osr_dir_q;      // OUT shift direction captured when the OSR was loaded
+  // A committed IN is merged into the ISR from flops in the next cycle.
+  logic        ip_v_q, ip_dir_q;
+  logic [31:0] ip_src_q;
+  logic [5:0]  ip_n_q;
+  logic        isr_zero_q;     // ISR reads 0 after a push; the pushed word is isr_m
+  logic        push_pend_q;    // a push was reserved last cycle: rx_wdata is its word now
+  // Pin-write operands, applied one cycle later.
+  logic [7:0]  pr_ss_we, pr_ss_val, pr_we, pr_mov, pr_set;
+  logic        pr_ss_dir, pr_dir, pr_odir, pr_park;
+  logic [1:0]  pr_kind;
+  logic [31:0] pr_osr;
+  logic [5:0]  pr_n;
+  logic [2:0]  pr_obase, pr_sbase;
+
+  // Effective OSR and ISR, from flops only (ready before the SRAM word).
+  wire [31:0] osr_eff   = osr_dir_q ? (osr_q >> osr_cnt_q) : (osr_q << osr_cnt_q);
+  wire [31:0] ip_mask   = (ip_n_q == 6'd32) ? 32'hFFFF_FFFF : ((32'd1 << ip_n_q) - 32'd1);
+  wire [31:0] ip_bits   = ip_src_q & ip_mask;
+  wire [5:0]  ip_inv    = 6'd32 - ip_n_q;
+  wire [31:0] ip_merged = ip_dir_q ? ((isr_q >> ip_n_q) | (ip_bits << ip_inv))
+                                   : ((isr_q << ip_n_q) | ip_bits);
+  wire [31:0] isr_m     = ip_v_q ? ip_merged : isr_q;
+  wire [31:0] isr_eff   = isr_zero_q ? 32'd0 : isr_m;
+  wire        in_last_eff = ip_v_q ? (ip_dir_q ? ip_merged[31] : ip_merged[0]) : in_last_q;
   logic        stalled_q, idle_q;
 
   wire is_running = (state_q == pio_pkg::SM_RUNNING);
@@ -125,9 +153,9 @@ module pio_sm (
   // Side-set applies whenever an instruction is evaluated, stalled or not,
   // except on a faulting word.
   wire ss_apply = issue & ~bad & ss_valid;
-  assign ss_we  = ss_apply ? pio_pkg::range_mask8(cfg.pins.sideset_base, {1'b0, ss_width}) : 8'd0;
-  assign ss_val = pio_pkg::rotl8({3'd0, ss_data}, cfg.pins.sideset_base);
-  assign ss_dir = cfg.exec.side_pindir;
+  wire [7:0] ss_we_c  = ss_apply ? pio_pkg::range_mask8(cfg.pins.sideset_base, {1'b0, ss_width}) : 8'd0;
+  wire [7:0] ss_val_c = pio_pkg::rotl8({3'd0, ss_data}, cfg.pins.sideset_base);
+  wire       ss_dir_c = cfg.exec.side_pindir;
 
   // ===========================================================================
   // 4. Stall check
@@ -165,7 +193,13 @@ module pio_sm (
   // IN: shift count after this IN, saturating at 32.
   wire [6:0] isr_cnt_sum = {1'b0, isr_cnt_q} + {1'b0, bitcount};
   wire [5:0] isr_cnt_in  = (isr_cnt_sum > 7'd32) ? 6'd32 : isr_cnt_sum[5:0];
-  wire       autopush_go = cfg.shift.autopush & (isr_cnt_in >= push_th);
+  // PROTOTYPE: same test without an adder after the SRAM word. With push_th
+  // at most 32, (isr_cnt_q + bitcount, saturated at 32) >= push_th exactly when
+  // bitcount >= push_th - isr_cnt_q (or isr_cnt_q already reaches push_th).
+  // push_need comes from flops only.
+  wire       push_met    = (isr_cnt_q >= push_th);
+  wire [5:0] push_need   = push_th - isr_cnt_q;
+  wire       autopush_go = cfg.shift.autopush & (push_met | (bitcount >= push_need));
 
   // OUT: autopull refills an exhausted OSR inside the OUT itself (no
   // background refill), stalling while TX is empty.
@@ -215,8 +249,8 @@ module pio_sm (
       isa_pkg::IN_PINS: in_src = in_pins;
       isa_pkg::IN_X:    in_src = x_q;
       isa_pkg::IN_Y:    in_src = y_q;
-      isa_pkg::IN_ISR:  in_src = isr_q;
-      isa_pkg::IN_OSR:  in_src = osr_q;
+      isa_pkg::IN_ISR:  in_src = isr_eff;
+      isa_pkg::IN_OSR:  in_src = osr_eff;
       default:          in_src = 32'd0;  // NULL (100/101 reserved)
     endcase
   end
@@ -230,7 +264,7 @@ module pio_sm (
   wire        in_last  = cfg.shift.in_shiftdir ? isr_in[31] : isr_in[0];
 
   // OUT: shift from the OSR, or from the TX head when autopull refills.
-  wire [31:0] osr_src   = autopull_go ? tx_head : osr_q;
+  wire [31:0] osr_src   = autopull_go ? tx_head : osr_eff;
   wire [5:0]  osr_cnt0  = autopull_go ? 6'd0 : osr_cnt_q;
   wire [6:0]  osr_sum   = {1'b0, osr_cnt0} + {1'b0, bitcount};
   wire [5:0]  osr_cnt_o = (osr_sum > 7'd32) ? 6'd32 : osr_sum[5:0];
@@ -251,8 +285,8 @@ module pio_sm (
       isa_pkg::MOV_SRC_X:      mov_val = x_q;
       isa_pkg::MOV_SRC_Y:      mov_val = y_q;
       isa_pkg::MOV_SRC_STATUS: mov_val = status_val;
-      isa_pkg::MOV_SRC_ISR:    mov_val = isr_q;
-      isa_pkg::MOV_SRC_OSR:    mov_val = osr_q;
+      isa_pkg::MOV_SRC_ISR:    mov_val = isr_eff;
+      isa_pkg::MOV_SRC_OSR:    mov_val = osr_eff;
       default:                 mov_val = 32'd0;  // NULL (100 reserved)
     endcase
   end
@@ -281,7 +315,7 @@ module pio_sm (
   end
 
   // EXT CRC bit and step. OSR sources look through a pending autopull.
-  wire [3:0] crc_bits = {1'b0, in_last_q, osr_src[31], osr_src[0]};  // by crc_bsrc (11 reserved)
+  wire [3:0] crc_bits = {1'b0, in_last_eff, osr_src[31], osr_src[0]};  // by crc_bsrc (11 reserved)
   wire       crc_b    = crc_bits[crc_bsrc];
   wire       crc_fb   = (crc_dir ? crc_q[31] : crc_q[0]) ^ crc_b;
   wire [31:0] crc_step = (crc_dir ? (crc_q << 1) : (crc_q >> 1)) ^ (crc_fb ? poly_q : 32'd0);
@@ -307,6 +341,9 @@ module pio_sm (
   logic [31:0] push_word;
   logic [7:0]  p_we, p_val;
   logic        p_dir;
+  logic [1:0]  p_kind;         // 0 OUT, 1 MOV, 2 SET (which operand the pin value comes from)
+  logic        osr_load;       // OSR gets a new unshifted value
+  logic [2:0]  isr_op;         // 0 keep, 1 IN, 2 IN+autopush, 3 PUSH, 4 PUSH dropped, 5 load isr_d
 
   always_comb begin
     x_d       = x_q;
@@ -328,6 +365,9 @@ module pio_sm (
     p_we      = 8'd0;
     p_val     = 8'd0;
     p_dir     = 1'b0;
+    p_kind    = 2'd0;
+    osr_load  = 1'b0;
+    isr_op    = 3'd0;
 
     case (op)
       isa_pkg::OP_JMP: begin
@@ -340,6 +380,7 @@ module pio_sm (
 
       isa_pkg::OP_IN: begin
         in_last_d = in_last;
+        isr_op    = autopush_go ? 3'd2 : 3'd1;
         if (autopush_go) begin
           push      = 1'b1;
           push_word = isr_in;
@@ -353,7 +394,8 @@ module pio_sm (
 
       isa_pkg::OP_OUT: begin
         pop       = autopull_go;
-        osr_d     = osr_out;
+        osr_d     = autopull_go ? tx_head : osr_q;   // unshifted; the count does the shift
+        osr_load  = autopull_go;
         osr_cnt_d = osr_cnt_o;
         case (sd)
           isa_pkg::OUT_PINS: begin
@@ -372,6 +414,7 @@ module pio_sm (
             jump_pc = out_pc;
           end
           isa_pkg::OUT_ISR: begin
+            isr_op    = 3'd5;
             isr_d     = out_data;
             isr_cnt_d = bitcount;
           end
@@ -383,6 +426,7 @@ module pio_sm (
         if (is_pull) begin
           if (!pull_noop) begin
             osr_cnt_d = 6'd0;
+            osr_load  = 1'b1;
             if (tx_empty) osr_d = x_q;           // non-blocking: OSR <- X
             else begin
               osr_d = tx_head;
@@ -393,6 +437,7 @@ module pio_sm (
           if (!push_noop) begin
             isr_d     = 32'd0;
             isr_cnt_d = 6'd0;
+            isr_op    = rx_full ? 3'd4 : 3'd3;
             if (rx_full) drop_rx = 1'b1;         // non-blocking: word lost
             else         push    = 1'b1;
           end
@@ -403,12 +448,14 @@ module pio_sm (
         case (sd)
           isa_pkg::MOV_DST_PINS: begin
             p_we  = out_mask;
+            p_kind = 2'd1;
             p_val = mov_pval;
           end
           isa_pkg::MOV_DST_X:       x_d = mov_res;
           isa_pkg::MOV_DST_Y:       y_d = mov_res;
           isa_pkg::MOV_DST_PINDIRS: begin
             p_we  = out_mask;
+            p_kind = 2'd1;
             p_val = mov_pval;
             p_dir = 1'b1;
           end
@@ -417,10 +464,12 @@ module pio_sm (
             jump_pc = mov_pc;
           end
           isa_pkg::MOV_DST_ISR: begin
+            isr_op    = 3'd5;
             isr_d     = mov_res;
             isr_cnt_d = 6'd0;
           end
           isa_pkg::MOV_DST_OSR: begin
+            osr_load  = 1'b1;
             osr_d     = mov_res;
             osr_cnt_d = 6'd0;
           end
@@ -444,12 +493,14 @@ module pio_sm (
         case (sd)
           isa_pkg::SET_PINS: begin
             p_we  = set_mask;
+            p_kind = 2'd2;
             p_val = set_pval;
           end
           isa_pkg::SET_X: x_d = set_word;
           isa_pkg::SET_Y: y_d = set_word;
           default: begin  // SET_PINDIRS
             p_we  = set_mask;
+            p_kind = 2'd2;
             p_val = set_pval;
             p_dir = 1'b1;
           end
@@ -458,12 +509,25 @@ module pio_sm (
     endcase
   end
 
-  assign pw_we    = commit ? p_we : 8'd0;
-  assign pw_val   = p_val;
-  assign pw_dir   = p_dir;
+  // Pin writes, stage 2: from operands registered at the end of the
+  // instruction's cycle, so every pin update lands one cycle later.
+  wire [5:0]  pr_inv  = 6'd32 - pr_n;
+  wire [31:0] pr_mask = (pr_n == 6'd32) ? 32'hFFFF_FFFF : ((32'd1 << pr_n) - 32'd1);
+  wire [31:0] pr_shr  = pr_osr >> pr_inv;
+  wire [31:0] pr_msk  = pr_osr & pr_mask;
+  wire [7:0]  pr_out  = pr_odir ? pr_msk[7:0] : pr_shr[7:0];
+  wire [7:0]  pr_vo   = pio_pkg::rotl8(pr_out, pr_obase);
+  wire [7:0]  pr_vm   = pio_pkg::rotl8(pr_mov, pr_obase);
+  wire [7:0]  pr_vs   = pio_pkg::rotl8(pr_set, pr_sbase);
+  assign ss_we    = pr_ss_we;
+  assign ss_val   = pr_ss_val;
+  assign ss_dir   = pr_ss_dir;
+  assign pw_we    = pr_we;
+  assign pw_val   = (pr_kind == 2'd0) ? pr_vo : ((pr_kind == 2'd1) ? pr_vm : pr_vs);
+  assign pw_dir   = pr_dir;
   assign tx_pop   = commit & pop;
   assign rx_push  = commit & push;
-  assign rx_wdata = push_word;
+  assign rx_wdata = isr_m;    // the word of the push reserved last cycle
   assign fi_trig_pulse = commit & trig;
 
   // FDEBUG events.
@@ -502,6 +566,27 @@ module pio_sm (
       crc_q         <= 32'd0;
       poly_q        <= 32'd0;
       in_last_q     <= 1'b0;
+      osr_dir_q     <= 1'b0;
+      ip_v_q        <= 1'b0;
+      ip_dir_q      <= 1'b0;
+      ip_src_q      <= 32'd0;
+      ip_n_q        <= 6'd0;
+      isr_zero_q    <= 1'b0;
+      push_pend_q   <= 1'b0;
+      pr_ss_we      <= 8'd0;
+      pr_ss_val     <= 8'd0;
+      pr_ss_dir     <= 1'b0;
+      pr_we         <= 8'd0;
+      pr_dir        <= 1'b0;
+      pr_kind       <= 2'd0;
+      pr_osr        <= 32'd0;
+      pr_n          <= 6'd0;
+      pr_mov        <= 8'd0;
+      pr_set        <= 8'd0;
+      pr_obase      <= 3'd0;
+      pr_sbase      <= 3'd0;
+      pr_odir       <= 1'b0;
+      pr_park       <= 1'b0;
       stalled_q     <= 1'b0;
       idle_q        <= 1'b0;
     end else begin
@@ -521,6 +606,29 @@ module pio_sm (
 
       pc_q <= pc_d;
 
+      // PROTOTYPE per-cycle registers: pin-write operands and push pending.
+      push_pend_q <= rx_push;
+      // ISR: a committed IN is pending for exactly one cycle, then folded in.
+      // The operand flops load every cycle (no commit enable); they are read
+      // only while ip_v_q is set.
+      ip_src_q    <= in_src;
+      ip_n_q      <= bitcount;
+      ip_dir_q    <= cfg.shift.in_shiftdir;
+      pr_ss_we    <= ss_we_c;
+      pr_ss_val   <= ss_val_c;
+      pr_ss_dir   <= ss_dir_c;
+      pr_we       <= commit ? p_we : 8'd0;
+      pr_dir      <= p_dir;
+      pr_kind     <= p_kind;
+      pr_osr      <= osr_src;
+      pr_n        <= bitcount;
+      pr_mov      <= mov_res[7:0];
+      pr_set      <= set_data[7:0];
+      pr_obase    <= cfg.pins.out_base;
+      pr_sbase    <= cfg.pins.set_base;
+      pr_odir     <= cfg.shift.out_shiftdir;
+      pr_park     <= restart_pulse;
+
       if (restart_pulse) begin
         x_q       <= 32'd0;
         y_q       <= 32'd0;
@@ -532,20 +640,30 @@ module pio_sm (
         crc_q     <= 32'd0;
         poly_q    <= 32'd0;
         in_last_q <= 1'b0;
+        ip_v_q    <= 1'b0;
+        isr_zero_q <= 1'b0;
         stalled_q <= 1'b0;
         idle_q    <= 1'b0;
       end else begin
         if (commit) begin
           x_q       <= x_d;
           y_q       <= y_d;
-          isr_q     <= isr_d;
           osr_q     <= osr_d;
           isr_cnt_q <= isr_cnt_d;
           osr_cnt_q <= osr_cnt_d;
           crc_q     <= crc_d;
           poly_q    <= poly_d;
-          in_last_q <= in_last_d;
+          if (osr_load) osr_dir_q <= cfg.shift.out_shiftdir;
+          // ISR state is updated every cycle below (PROTOTYPE).
         end
+
+        // ISR (PROTOTYPE): fold the pending IN every cycle.
+        ip_v_q     <= commit & (isr_op == 3'd1 || isr_op == 3'd2);
+        isr_zero_q <= commit & (isr_op == 3'd2 || isr_op == 3'd3);
+        in_last_q  <= in_last_eff;
+        if (commit && isr_op == 3'd5)      isr_q <= isr_d;
+        else if (commit && isr_op == 3'd4) isr_q <= 32'd0;
+        else                               isr_q <= isr_eff;
 
         // Delay: loaded when an instruction completes, counted per SM cycle.
         if (commit)
@@ -569,6 +687,6 @@ module pio_sm (
   assign running      = is_running;
   assign stalled      = stalled_q;
   assign idle         = idle_q;
-  assign restart_park = restart_pulse;
+  assign restart_park = pr_park;
 
 endmodule

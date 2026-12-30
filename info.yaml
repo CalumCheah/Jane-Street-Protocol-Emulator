@@ -1,14 +1,14 @@
 # Tiny Tapeout project information
 project:
-  title:        ""      # Project title
-  author:       ""      # Your name
+  title:        "Protocol Emulator"      # Project title
+  author:       "Protocol Emulator Team"      # Your name
   discord:      ""      # Your discord username, for communication and automatically assigning you a Tapeout role (optional)
-  description:  ""      # One line description of what your project does
-  language:     "Verilog" # other examples include SystemVerilog, Amaranth, VHDL, etc
-  clock_hz:     0       # Clock frequency in Hz (or 0 if not applicable)
+  description:  "Programmable PIO-inspired protocol emulator (UART, SPI, I2C) with CRC and fault injection"      # One line description of what your project does
+  language:     "SystemVerilog" # other examples include SystemVerilog, Amaranth, VHDL, etc
+  clock_hz:     60000000       # Clock frequency in Hz (or 0 if not applicable)
 
   # How many tiles your design occupies? A single tile is about 202x155 uM.
-  tiles: "1x1"          # Valid values: 1x1, 1x2, 2x2, 3x2, 4x2, 6x2, 8x2, 3x4, 4x4, 5x4, 6x4 or 8x4
+  tiles: "8x4"          # Valid values: 1x1, 1x2, 2x2, 3x2, 4x2, 6x2, 8x2, 3x4, 4x4, 5x4, 6x4 or 8x4
 
   # Your top module name must start with "tt_um_". Make it unique by including your github username:
   top_module:  "tt_um_pio_engine"
@@ -35,12 +35,13 @@ project:
     - "project.v"
 
 # The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
+# Planned pinout from docs/rtl-modules/tt_um_pio_engine.md; src/project.v is still the template example.
 # This section is for the datasheet/website. Use descriptive names (e.g., RX, TX, MOSI, SCL, SEG_A, etc.).
 pinout:
   # Inputs
-  ui[0]: ""
-  ui[1]: ""
-  ui[2]: ""
+  ui[0]: "HOST_SCK"
+  ui[1]: "HOST_MOSI"
+  ui[2]: "HOST_CS_N"
   ui[3]: ""
   ui[4]: ""
   ui[5]: ""
@@ -48,24 +49,24 @@ pinout:
   ui[7]: ""
 
   # Outputs
-  uo[0]: ""
-  uo[1]: ""
-  uo[2]: ""
-  uo[3]: ""
-  uo[4]: ""
-  uo[5]: ""
-  uo[6]: ""
-  uo[7]: ""
+  uo[0]: "HOST_MISO"
+  uo[1]: "IRQ"
+  uo[2]: "RX_NOT_EMPTY"
+  uo[3]: "TX_NOT_FULL"
+  uo[4]: "IDLE"
+  uo[5]: "RUNNING"
+  uo[6]: "FAULTED"
+  uo[7]: "INJECTOR_ACTIVE"
 
   # Bidirectional pins
-  uio[0]: ""
-  uio[1]: ""
-  uio[2]: ""
-  uio[3]: ""
-  uio[4]: ""
-  uio[5]: ""
-  uio[6]: ""
-  uio[7]: ""
+  uio[0]: "PIN0"
+  uio[1]: "PIN1"
+  uio[2]: "PIN2"
+  uio[3]: "PIN3"
+  uio[4]: "PIN4"
+  uio[5]: "PIN5"
+  uio[6]: "PIN6"
+  uio[7]: "PIN7"
 
 # Do not change!
 yaml_version: 6
