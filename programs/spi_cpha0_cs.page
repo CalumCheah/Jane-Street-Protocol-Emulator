@@ -1,0 +1,4 @@
+# Instruction-memory placement for programs/loader.py: <page> [variant] [NAME=VALUE ...]
+# One placement per SPI mode with CPHA = 0; CPOL picks the side-set literals.
+1  spi_mode0  CPOL=0
+2  spi_mode2  CPOL=1

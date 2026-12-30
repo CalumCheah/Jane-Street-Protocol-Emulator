@@ -1,0 +1,33 @@
+;
+; Copyright (c) 2020 Raspberry Pi (Trading) Ltd.
+;
+; SPDX-License-Identifier: BSD-3-Clause
+;
+; Ported from pico-examples pio/uart_tx/uart_tx.pio (raspberrypi/pico-examples
+; commit 0d62f75, BSD-3-Clause, see LICENSE-pico-examples.txt) to the
+; PIO-inspired engine, ISA v4 (docs/isa.md). The instructions are unchanged.
+; Edits:
+;   1. `public idle:` on the PULL. The loader sets IDLE_PC to it, so
+;      STATUS.IDLE means "stalled between frames with the line high".
+;   2. `.define PUBLIC cycles_per_bit 8`, read by the host driver to compute
+;      CLKDIV = f_sys / (8 * baud) with the Pico SDK's formula.
+;   3. The % c-sdk init block is replaced by programs/host_driver.py
+;      (uart_tx_profile, uart_tx_pins). The GPIO set-up becomes the global
+;      PARK register (TX driven high while stopped), as on our chip pins only
+;      take their direction and level from park on RESTART. OUT shifts right,
+;      no autopull and TX FIFO join are unchanged.
+.pio_version 0 // only requires PIO version 0
+
+.program uart_tx
+.side_set 1 opt
+.define PUBLIC cycles_per_bit 8
+
+; An 8n1 UART transmit program.
+; OUT pin 0 and side-set pin 0 are both mapped to UART TX pin.
+
+public idle:
+    pull       side 1 [7]  ; Assert stop bit, or stall with line in idle state
+    set x, 7   side 0 [7]  ; Preload bit counter, assert start bit for 8 clocks
+bitloop:                   ; This loop will run 8 times (8n1 UART)
+    out pins, 1            ; Shift 1 bit from OSR to the first OUT pin
+    jmp x-- bitloop   [6]  ; Each loop iteration is 8 cycles.

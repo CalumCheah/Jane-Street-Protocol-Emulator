@@ -1,0 +1,48 @@
+;
+; Copyright (c) 2020 Raspberry Pi (Trading) Ltd.
+;
+; SPDX-License-Identifier: BSD-3-Clause
+;
+; Ported from pico-examples pio/uart_rx/uart_rx.pio, program uart_rx
+; (raspberrypi/pico-examples commit 0d62f75, BSD-3-Clause, see
+; LICENSE-pico-examples.txt) to the PIO-inspired engine, ISA v4
+; (docs/isa.md). uart_rx_mini is not ported. Edits:
+;   1. IRQ removed: `irq 4 rel` (sticky framing-error flag) becomes
+;      `mov isr, ~null` + `push`, which pushes the flagged word 0xFFFFFFFF.
+;      A good frame pushes byte << 24 with bits 23:0 zero, so the host tells
+;      them apart by the low bits (HOST16 reads [31:16]: byte << 8 or 0xFFFF).
+;      The flag is pushed at the same point the IRQ was raised, before
+;      waiting for the line to return high; the push clears the ISR. One word
+;      longer than the original (10 words).
+;   2. `public idle:` on the start-bit WAIT; the loader sets IDLE_PC to it.
+;   3. `.define PUBLIC cycles_per_bit 8`, read by the host driver to compute
+;      CLKDIV = f_sys / (8 * baud).
+;   4. The % c-sdk init block is replaced by programs/host_driver.py
+;      (uart_rx_profile, uart_rx_pins). gpio_pull_up() becomes a board
+;      pull-up (our pads have none). IN shifts right without autopush, and
+;      the RX FIFO join is kept.
+.pio_version 0 // only requires PIO version 0
+
+.program uart_rx
+.define PUBLIC cycles_per_bit 8
+
+; Slightly more fleshed-out 8n1 UART receiver which handles framing errors and
+; break conditions more gracefully.
+; IN pin 0 and JMP pin are both mapped to the GPIO used as UART RX.
+
+public idle:
+start:
+    wait 0 pin 0        ; Stall until start bit is asserted
+    set x, 7    [10]    ; Preload bit counter, then delay until halfway through
+bitloop:                ; the first data bit (12 cycles incl wait, set).
+    in pins, 1          ; Shift data bit into ISR
+    jmp x-- bitloop [6] ; Loop 8 times, each loop iteration is 8 cycles
+    jmp pin good_stop   ; Check stop bit (should be high)
+
+    mov isr, ~null      ; Either a framing error or a break. Push a flagged
+    push                ; word (all ones) instead of setting an IRQ flag,
+    wait 1 pin 0        ; and wait for line to return to idle state.
+    jmp start           ; Don't push data if we didn't see good framing.
+
+good_stop:              ; No delay before returning to start; a little slack is
+    push                ; important in case the TX clock is slightly too fast.

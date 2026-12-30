@@ -1,0 +1,119 @@
+;
+; Copyright (c) 2020 Raspberry Pi (Trading) Ltd.
+;
+; SPDX-License-Identifier: BSD-3-Clause
+;
+; Ported from pico-examples pio/i2c/i2c.pio, programs i2c and set_scl_sda
+; (raspberrypi/pico-examples commit 0d62f75, BSD-3-Clause, see
+; LICENSE-pico-examples.txt) to the PIO-inspired engine, ISA v4
+; (docs/isa.md). I2C controller with clock stretching. Edits:
+;   1. OUT EXEC removed: the host no longer feeds set_scl_sda instructions
+;      through the FIFO. Those four SETs become three fixed routines in this
+;      program (public labels rstart, start, stop; RSTART falls into START),
+;      and `out exec, 16` / `jmp x-- do_exec` become `mov pc, x`, which
+;      jumps to the routine whose in-page address is in the Instr field.
+;      TX encoding: Instr = 0 is a data record as before; Instr = n > 0 now
+;      means "run the routine at in-page address n", and no instruction
+;      words follow. START and RSTART no longer end with `mov isr, null`:
+;      autopush is always on (edit 4), so the ISR is empty between bytes.
+;   2. IRQ removed: `irq wait 0 rel` (halt on an unexpected NAK) becomes
+;      `mov isr, ~null` + `push`, pushing the flagged word 0xFFFFFFFF (data
+;      bytes are 0 to 255), then `halt: jmp halt`. The host's recovery
+;      (pico: drain TX, exec a JMP to the entry, clear the IRQ) is one CTRL
+;      {RESTART, ENABLE}, which flushes both FIFOs and starts at ENTRY_PC,
+;      followed by a STOP.
+;   3. No GPIO output-enable inversion: pico runs SDA and SCL with
+;      pindirs (side-set pindirs, out pindirs, set pindirs) and inverted OE,
+;      so a pindir of 1 releases the line. Here SDA and SCL are open-drain
+;      pins (PINCFG, see i2c.opendrain) whose DIR is 1 from their park
+;      levels. The program writes pin values instead, where 1 releases the
+;      line and 0 pulls it low. `.side_set 1 opt pindirs` becomes
+;      `.side_set 1 opt`, `out pindirs` becomes `out pins`, `set pindirs`
+;      becomes `set pins`. Every literal and data bit keeps its meaning.
+;   4. Autopush stays on (threshold 8) for writes too. Our register map
+;      refuses SHIFTCTRL writes to the running profile, so the driver cannot
+;      toggle it as pico's pio_i2c_rx_enable() does. The host driver reads
+;      and discards the echo of each written byte.
+;   5. `public idle:` at entry_point (IDLE_PC: stalled on autopull between
+;      records); `.define PUBLIC cycles_per_bit 32` for the host's CLKDIV.
+;      The % c-sdk init block is replaced by programs/host_driver.py
+;      (i2c_profile, i2c_pins).
+; 27 words (the original i2c program has 18, plus 4 set_scl_sda words).
+.pio_version 0 // only requires PIO version 0
+
+.program i2c
+.side_set 1 opt
+.define PUBLIC cycles_per_bit 32
+
+; TX Encoding:
+; | 15:10 | 9     | 8:1  | 0   |
+; | Instr | Final | Data | NAK |
+;
+; If Instr is 0, shift out the 8 data bits, followed by the ACK bit.
+; Otherwise Instr is the in-page address of the start, stop or rstart
+; routine below, and the rest of the word is ignored.
+;
+; The "Final" field should be set for the final byte in a transfer.
+; This tells the state machine to ignore a NAK: if this field is not
+; set, then any NAK will cause the state machine to push 0xFFFFFFFF and halt.
+;
+; Autopull should be enabled, with a threshold of 16.
+; Autopush should be enabled, with a threshold of 8.
+; The TX FIFO should be accessed with HOST16 transfers, which place the
+; 16-bit word in OSR[31:16] (OUT shifts left).
+;
+; Pin mapping:
+; - Input pin 0 is SDA, 1 is SCL (if clock stretching used)
+; - Jump pin is SDA
+; - Side-set pin 0 is SCL
+; - Set pin 0 is SDA
+; - OUT pin 0 is SDA
+; - SCL must be SDA + 1 (for wait mapping)
+;
+; SDA and SCL must be open-drain, with DIR set (PARK_EN = 1, PARK_VAL = 1):
+; writing 0 pulls the line low, writing 1 releases it.
+
+do_nack:
+    jmp y-- entry_point        ; Continue if NAK was expected
+    mov isr, ~null             ; Otherwise stop, ask for help: push a flagged
+    push                       ; word (was irq wait 0 rel)
+halt:
+    jmp halt                   ; and wait for the host to RESTART
+
+do_byte:
+    set x, 7                   ; Loop 8 times
+bitloop:
+    out pins, 1            [7] ; Serialise write data (all-ones if reading)
+    nop             side 1 [2] ; SCL rising edge
+    wait 1 pin, 1          [4] ; Allow clock to be stretched
+    in pins, 1             [7] ; Sample read data in middle of SCL pulse
+    jmp x-- bitloop side 0 [7] ; SCL falling edge
+
+    ; Handle ACK pulse
+    out pins, 1            [7] ; On reads, we provide the ACK.
+    nop             side 1 [7] ; SCL rising edge
+    wait 1 pin, 1          [7] ; Allow clock to be stretched
+    jmp pin do_nack side 0 [2] ; Test SDA for ACK/NAK, fall through if ACK
+
+public entry_point:
+public idle:
+.wrap_target
+    out x, 6                   ; Unpack Instr: 0 = data, else a routine address
+    out y, 1                   ; Unpack the NAK ignore bit
+    jmp !x do_byte             ; Instr == 0, this is a data record.
+    out null, 32               ; Instr > 0, remainder of this OSR is invalid
+    mov pc, x                  ; Run the routine (was out exec / jmp x-- do_exec)
+
+; START / STOP / repeated START, built from the set_scl_sda table
+public rstart:
+    set pins, 1 side 0 [7]     ; SCL = 0, SDA = 1
+    set pins, 1 side 1 [7]     ; SCL = 1, SDA = 1
+public start:
+    set pins, 0 side 1 [7]     ; SCL = 1, SDA = 0
+    set pins, 0 side 0 [7]     ; SCL = 0, SDA = 0
+    jmp entry_point
+public stop:
+    set pins, 0 side 0 [7]     ; SCL = 0, SDA = 0
+    set pins, 0 side 1 [7]     ; SCL = 1, SDA = 0
+    set pins, 1 side 1 [7]     ; SCL = 1, SDA = 1
+.wrap                          ; back to entry_point

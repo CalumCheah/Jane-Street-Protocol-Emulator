@@ -26,6 +26,23 @@ jobs:
       - name: Check generated ISA files
         run: python isa/gen_isa.py --check
 
+      # Assembler and loader tests, including the encoder check against
+      # pioasm on pico-examples (both pinned to the commits the ports use)
+      - name: Build pioasm
+        shell: bash
+        run: |
+          fetch() { git init -q "$2" && git -C "$2" fetch -q --depth 1 "$1" "$3" && git -C "$2" checkout -q FETCH_HEAD; }
+          fetch https://github.com/raspberrypi/pico-sdk "$RUNNER_TEMP/pico-sdk" 079c6f39023649b154152db30f1d781e884879bc
+          fetch https://github.com/raspberrypi/pico-examples "$RUNNER_TEMP/pico-examples" 0d62f75bafc2c8120d3276c3343d1a9195e909e9
+          cmake -S "$RUNNER_TEMP/pico-sdk/tools/pioasm" -B "$RUNNER_TEMP/pioasm" -DPIOASM_VERSION_STRING=2.2.0
+          make -C "$RUNNER_TEMP/pioasm" -j4
+
+      - name: Assembler tests
+        run: python -m pytest -q programs/
+        env:
+          PIOASM: ${{ runner.temp }}/pioasm/pioasm
+          PICO_EXAMPLES: ${{ runner.temp }}/pico-examples
+
       - name: Run tests
         run: |
           cd test

@@ -1,0 +1,70 @@
+;
+; Copyright (c) 2020 Raspberry Pi (Trading) Ltd.
+;
+; SPDX-License-Identifier: BSD-3-Clause
+;
+; Ported from pico-examples pio/spi/spi.pio, program spi_cpha0_cs
+; (raspberrypi/pico-examples commit 0d62f75, BSD-3-Clause, see
+; LICENSE-pico-examples.txt) to the PIO-inspired engine, ISA v4
+; (docs/isa.md). Full-duplex SPI controller, CPHA = 0, with an automatic
+; chip select on side-set. Edits:
+;   1. Our autopull refills the OSR only inside an OUT, never in the
+;      background, so `jmp !osre bitloop` after a word's last bit would
+;      always fall through and raise CSn between words. It becomes
+;      `mov y, status` (the profile sets STATUS_SEL = TX, STATUS_N = 1, so
+;      Y = all ones when TX is empty) + `jmp !y bitloop`: CSn stays low while
+;      the host has queued another word. The check sits in the last bit's
+;      second SCK-high cycle, so back-to-back words gain one SCK-idle cycle
+;      before the next first bit (3 instead of 2). The back porch stays 2 cycles.
+;   2. Y now holds the status, so the bit counter reloads from a SET literal:
+;      `mov x, y` becomes `set x, n_bits - 2`, and the frame size n_bits is a
+;      define fixed at assembly (8 by default, 2 to 32). It must equal the
+;      profile's autopull and autopush thresholds.
+;   3. No host INSTR: `pio_sm_exec(set x, n - 2)` and `pio_sm_exec(set y, n - 2)`
+;      become a start-up block at ENTRY_PC (`public entry_point:`,
+;      one SET with CSn high). The original entry point, the PULL, is now
+;      `public idle:`, the idle point for IDLE_PC. The back porch NOP
+;      becomes a JMP over the start-up block, so its timing is unchanged.
+;   4. CPOL: pico inverts SCK with the GPIO output override, which we do not
+;      have. Every side-set literal is written `(value ^ CPOL)`. Assemble with
+;      -D CPOL=1 for the SCK-idles-high variant (SPI mode 2). The host also
+;      parks SCK at CPOL.
+;   5. `.define PUBLIC cycles_per_bit 4` (one SCK period), for the host's
+;      CLKDIV. The % c-sdk init block is replaced by programs/host_driver.py
+;      (spi_profile, spi_pins); MISO keeps the input-sync bypass (PINCFG).
+; 11 words (the original has 8).
+.pio_version 0 // only requires PIO version 0
+
+; Pin assignments:
+; - SCK is side-set bit 0
+; - CSn is side-set bit 1
+; - MOSI is OUT bit 0 (host-to-device)
+; - MISO is IN bit 0 (device-to-host)
+
+; CPHA=0: data is captured on the leading edge of each SCK pulse (including
+; the first pulse), and transitions on the trailing edge
+
+.program spi_cpha0_cs
+.side_set 2
+.define PUBLIC n_bits 8
+.define PUBLIC CPOL 0
+.define PUBLIC cycles_per_bit 4
+
+.wrap_target
+bitloop:
+    out pins, 1         side (0x0 ^ CPOL) [1]
+    in pins, 1          side (0x1 ^ CPOL)
+    jmp x-- bitloop     side (0x1 ^ CPOL)
+
+    out pins, 1         side (0x0 ^ CPOL)
+    set x, (n_bits - 2) side (0x0 ^ CPOL)     ; Reload bit counter (was mov x, y)
+    in pins, 1          side (0x1 ^ CPOL)
+    mov y, status       side (0x1 ^ CPOL)     ; Y = all ones if TX is empty
+    jmp !y bitloop      side (0x0 ^ CPOL)     ; More data: CSn stays low (was jmp !osre)
+
+    jmp idle            side (0x0 ^ CPOL)     ; CSn back porch (was nop [1])
+public entry_point:                           ; Start-up block (was pio_sm_exec set x, y)
+    set x, (n_bits - 2) side (0x2 ^ CPOL)
+public idle:
+    pull ifempty        side (0x2 ^ CPOL) [1] ; Block with CSn high (minimum 2 cycles)
+.wrap                                         ; Note ifempty to avoid time-of-check race
