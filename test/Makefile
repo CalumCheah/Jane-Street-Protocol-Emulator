@@ -40,6 +40,10 @@ SRAM_MODELS    = $(SRAM_MACRO) $(SRAM_MODEL_DIR)/RM_IHPSG13_1P_core_behavioral_b
 UNITS = isa_pkg pio_pkg reset_sync sync_2ff pio_imem pio_fifo_pair pio_clkdiv pio_pin_latch \
         pio_sm profile_regs gpio_fabric fault_injector host_spi register_map pio_unit
 
+# Extra cocotb modules run on a bench's toplevel after test_<name>.py.
+# The ported programs (programs/*.pio) run on pio_sm in lockstep with the model.
+EXTRA_TESTS_pio_sm = ,test_programs_sm
+
 ifeq ($(GATES),yes)
   BENCH ?= tt
 endif
@@ -117,15 +121,16 @@ COMPILE_ARGS 		+= -I$(SRC_DIR)
 VERILOG_SOURCES += $(PWD)/tb.v
 COCOTB_TOPLEVEL = tb
 
-# List test modules to run, separated by commas and without the .py suffix:
-COCOTB_TEST_MODULES = test
+# List test modules to run, separated by commas and without the .py suffix.
+# test_programs runs the ported programs/*.pio end to end.
+COCOTB_TEST_MODULES = test,test_programs
 
 else
 
 # Unit bench
 UNIT_TB = $(wildcard $(PWD)/unit/$(BENCH)_tb.sv)
 COCOTB_TOPLEVEL = $(if $(UNIT_TB),$(BENCH)_tb,$(BENCH))
-COCOTB_TEST_MODULES = test_$(BENCH)
+COCOTB_TEST_MODULES = test_$(BENCH)$(EXTRA_TESTS_$(BENCH))
 export PYTHONPATH := $(PWD)/unit$(if $(PYTHONPATH),:$(PYTHONPATH))
 
 COMPILE_ARGS += -DFUNCTIONAL

@@ -167,6 +167,7 @@ Work in this order. Each step has a completion check; do not start a step that d
    - SPI CPOL: assemble two variants with side-set literals flipped. This keeps the RTL pure PIO; an output-invert mask in PINCFG is the alternative.
    - Confirm word counts and page packing (I2C in page 0; UART TX, UART RX, SPI in page 1) and compute each CLKDIV.
    - Keep a list of every edit for the write-up; credit pico-examples under BSD-3-Clause.
+   - Status (Dec 27, 2026): ported in programs/ (uart_tx, uart_rx, spi_cpha0_cs, spi_cpha1_cs, i2c), with the assembler and loader from step 3. Word counts: i2c 27 (page 0); uart_tx 4, uart_rx 10 and SPI mode 0 11 (page 1, 25 words); SPI modes 1 and 2 (page 2) and mode 3 (page 3), 11 each. CLKDIVs and the full edit list are in programs/README.md. Two edits go beyond the list above. The SPI CS programs replace `jmp !osre`, which relies on RP2350 background autopull, with a TX-level test (`mov y, status`), and reload their bit counter from a SET literal. I2C keeps autopush on, because the register map refuses profile writes while running, and its host driver discards the echoes of written bytes. Checked on pio_sm in lockstep with the model (test/unit/test_programs_sm.py) and end to end through the host pins (test/test_programs.py).
 10. **Lay out the full block and apply the growth gate.** Lay out the SRAM macro, 4 profiles and the SM for real area. Add a growth item (16-deep FIFOs, then a 1024 x 32 macro, then a second SM) only if all baseline programs pass in RTL, a measurement shows the need, layout still closes, and the model and tests are updated first.
 11. **Freeze features and sign off.** After feature freeze, bug fixes only. Then gate-level simulation of every program, timing at all corners, precheck on a tagged commit, write-up with AI-use statement, demo, and submission with time to spare before the deadline.
 
@@ -202,10 +203,10 @@ Open questions to settle by measurement:
 
 - [ ] Does the 512 x 32 SRAM macro integrate cleanly (precheck, LVS, IR drop), and does 60 MHz close post-route with next-PC fetch? (step 4)
 - [ ] Real area of the full block, and how much spare area remains? (step 10)
-- [ ] Exact word counts of the four baseline programs and the page packing, including I2C's `out pc` routines (step 9)
+- [x] Exact word counts of the four baseline programs and the page packing, including I2C's routines (step 9): see programs/README.md
 - [ ] SPI receive limits with and without sync bypass at CLKDIV 1 and 2
 - [x] Side-set versus OUT/SET precedence on the same pin: decided, side-set wins (our rule, not checked against the RP2350)
-- [ ] CPOL: two program variants or an output-invert mask
+- [x] CPOL: two program variants, assembled from one source with `-D CPOL=1` (step 9)
 
 ## Sources
 

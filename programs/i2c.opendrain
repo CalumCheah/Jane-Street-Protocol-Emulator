@@ -1,0 +1,4 @@
+# Pins this program needs open-drain (PINCFG[7:0]), named by the pin mapping
+# that drives them: <out|set|sideset> <index from that mapping's base>
+set      0    # SDA (also OUT pin 0, IN pin 0 and the JMP pin)
+sideset  0    # SCL (also IN pin 1)
