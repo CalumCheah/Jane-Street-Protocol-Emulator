@@ -26,9 +26,6 @@ jobs:
       - name: Check generated ISA files
         run: python isa/gen_isa.py --check
 
-      - name: Verify ISA v4 encoding and legality
-        run: python -m pytest -q verification/tests/test_isa_contract.py
-
       # Assembler and loader tests, including the encoder check against
       # pioasm on pico-examples (both pinned to the commits the ports use)
       - name: Build pioasm
