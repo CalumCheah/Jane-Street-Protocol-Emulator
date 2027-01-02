@@ -32,6 +32,8 @@ make -B FST=
 
 This will generate `tb.vcd` instead of `tb.fst`.
 
+For the pytest suites, see the [verification guide](../verification/README.md).
+
 ## How to view the waveform file
 
 Using GTKWave
